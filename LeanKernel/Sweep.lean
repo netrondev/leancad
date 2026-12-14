@@ -33,6 +33,29 @@ end Screw
 
 /-! ### Where a function on a sheet is zero -/
 
+/-- Where a function changes sides between two numbers from 0 to 1, the less first, kept between two as by halving. By Ridders: from the
+middle on along the curve `(p + q x) eʳˣ` through it and the two ends, so a smooth one is followed in a few steps and not
+sixty. A hair is kept from each end, as one that is at the place already is then closed in on from its other side. -/
+def changes (f : Float → Float) (a b : Float) : Float := Id.run do
+  let hair := 3e-16
+  let mut a := a; let mut b := b; let mut fa := f a; let mut fb := f b
+  for _ in [0:60] do
+    if b - a < 3 * hair then break
+    let m := (a + b) / 2; let fm := f m
+    let d := fm * fm - fa * fb
+    let x := if d > 0 then m + (m - a) * (if fa ≥ 0 then fm else -fm) / d.sqrt else m
+    if decide (fm ≥ 0) == decide (fa ≥ 0) then
+      a := m; fa := fm
+    else
+      b := m; fb := fm
+    let x := max (a + hair) (min (b - hair) x)
+    let fx := f x
+    if decide (fx ≥ 0) == decide (fa ≥ 0) then
+      a := x; fa := fx
+    else
+      b := x; fb := fx
+  return (a + b) / 2
+
 /-- The rows of points where a function on the unit square is zero, by the sides of small
 squares it changes sign on. -/
 def zeros (g : Float → Float → Float) (n : Nat := 48) : Array (Array (Float × Float)) := Id.run do
@@ -46,13 +69,6 @@ def zeros (g : Float → Float → Float) (n : Nat := 48) : Array (Array (Float 
       let inner := fun (x : Float) => max 1e-6 (min (1 - 1e-6) x)
       g (inner u) (inner w)
   let v := xs.map fun u => xs.map fun w => g u w
-  let cut := fun (f : Float → Float) (a b : Float) => Id.run do
-    let mut lo := a; let mut hi := b
-    let s := f a ≥ 0
-    for _ in [0:60] do
-      let m := (lo + hi) / 2
-      if (f m ≥ 0) == s then lo := m else hi := m
-    return (lo + hi) / 2
   -- Sides by number: along u at (i, j) is 2 (i (n + 1) + j), along v the next.
   let side := fun (along : Nat) (i j : Nat) => 2 * (i * (n + 1) + j) + along
   let mut at_ : Array (Option (Float × Float)) := Array.replicate (2 * (n + 1) * (n + 1)) none
@@ -60,9 +76,9 @@ def zeros (g : Float → Float → Float) (n : Nat := 48) : Array (Array (Float 
     for j in [0:n + 1] do
       let here := (v[i]!)[j]! ≥ 0
       if i < n && here != ((v[i + 1]!)[j]! ≥ 0) then
-        at_ := at_.set! (side 0 i j) (some (cut (fun u => g u xs[j]!) xs[i]! xs[i + 1]!, xs[j]!))
+        at_ := at_.set! (side 0 i j) (some (changes (fun u => g u xs[j]!) xs[i]! xs[i + 1]!, xs[j]!))
       if j < n && here != ((v[i]!)[j + 1]! ≥ 0) then
-        at_ := at_.set! (side 1 i j) (some (xs[i]!, cut (fun w => g xs[i]! w) xs[j]! xs[j + 1]!))
+        at_ := at_.set! (side 1 i j) (some (xs[i]!, changes (fun w => g xs[i]! w) xs[j]! xs[j + 1]!))
   let mut links : Array (Nat × Nat) := #[]
   for i in [0:n] do
     for j in [0:n] do

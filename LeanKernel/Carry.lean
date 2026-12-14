@@ -799,6 +799,41 @@ def Path.cutAt (f : Path) (g : Float → Float) (tol : Float) : Array Path := Id
   let all := cuts.push 1
   return (Array.range cuts.size).map fun i => fun t => f (all[i]! + (all[i + 1]! - all[i]!) * t)
 
+/-- How the places of a body go at a moment, in its own directions. They go as one, so that changes evenly over the body: told
+at one place, and by how much it is more for each step along x, y and z. -/
+structure Going where
+  o : Pt
+  x : Pt
+  y : Pt
+  z : Pt
+
+def Motion.going (m : Motion) (t size : Float) : Going :=
+  let o := m.own t ⟨0, 0, 0⟩
+  let more := fun (p : Pt) => (m.own t p - o).smul (1 / size)
+  ⟨o, more ⟨size, 0, 0⟩, more ⟨0, size, 0⟩, more ⟨0, 0, size⟩⟩
+def Going.at_ (g : Going) (p : Pt) : Pt := g.o + g.x.smul p.x + g.y.smul p.y + g.z.smul p.z
+
+/-- What is square to a plain surface at a place, if it is told there: not on its own axis, as at the tip of a cone. -/
+def Form.square (f : Form) (p : Pt) (size : Float) : Option Pt :=
+  let off := fun (o z : Pt) => let w := p - o; (w - z.smul (w.dot z)).len > 1e-6 * size
+  let told : Bool := match f with
+    | .cone o z _ _ => off o z
+    | .ring o z _ _ => off o z
+    | _ => true
+  if told then (f.normal p).map Pt.unit else none
+
+/-- Whether a sheet on a plain surface has its way out as that has it all over, 1, or against it all over, -1; else 0. -/
+def Skin.sense (s : Skin) (size : Float) : Float := Id.run do
+  let at_ := fun (k : Nat) => max 1e-3 (min (1 - 1e-3) (k.real / 8))
+  let mut one := true; let mut other := true
+  for i in [0:81] do
+    let (u, v) := (at_ (i / 9), at_ (i % 9))
+    let some w := s.form.square (s.at_ u v) size | return 0
+    let c := w.dot (s.normal u v).unit
+    one := one && decide (c > 0.999); other := other && decide (c < -0.999)
+    if !one && !other then return 0
+  return if one then 1 else -1
+
 /-- A part of a circle: its middle, the ways from there to where it begins and to a quarter turn on, as long as it is wide, and
 how far round it goes. -/
 structure Bow where
@@ -862,20 +897,31 @@ def Motion.steady (m : Motion) (body : Shape) (clear : Bool := false) (times : N
   let spots := body.skins.flatMap fun s => #[s.at_ 0 0, s.at_ 1 0, s.at_ 0 1, s.at_ 1 1, s.at_ 0.5 0.5]
   let size := (spots.foldl upper spots[0]! - spots.foldl lower spots[0]!).len
   let speed := spots.foldl (fun k p => max k (m.own 0 p).len) 1e-300
-  let out := fun (s : Skin) (u v : Float) => (s.normal u v).unit.dot (m.own 0 (s.at_ u v)) / speed
+  let going := m.going 0 (spots.foldl (fun (k : Float) (p : Pt) => max k p.len) size)
+  -- (Of a plain surface what is square to it is known at once, and is told which way it is out by `sense`.)
+  let out := fun (sense : Float) (s : Skin) (u v : Float) =>
+    let p := s.at_ u v
+    let told : Option Pt := if sense == 0 then none else s.form.square p size
+    let n : Pt := match told with
+      | some w => w.smul sense
+      | none => (s.normal u v).unit
+    n.dot (going.at_ p) / speed
   let flat_ := fun (s : Skin) => match s.form with | .plane _ z => if s.straight size then some z else none | _ => none
-  let body : Shape := { body with skins := (body.skins.map fun s => Task.spawn fun _ =>
-    if (flat_ s).isSome then #[s] else s.parted (out s)).flatMap Task.get }
+  let parts : Array (Skin × Float) := (body.skins.map fun (s : Skin) => Task.spawn fun _ =>
+    if (flat_ s).isSome then #[(s, 0.0)] else
+      let sense := s.sense size
+      (s.parted (out sense s)).map fun (part : Skin) => (part, sense)).flatMap Task.get
+  let body : Shape := { body with skins := parts.map (·.1) }
   -- What the body goes on over, a little before and a little after, is within the solid at any time.
   let soon := min 0.5 (0.01 * size / speed)
   let inside := fun (f : Path) => (Array.range 17).all fun i =>
     let p := f ((i.real + 0.5) / 17)
     max (body.side (m.back soon (m.move 0 p))) (body.side (m.back 0 (m.move soon p))) < -1e-10 * size
   -- Each with the way out there.
-  let curves := ((body.skins.map fun s => Task.spawn fun _ =>
+  let curves := ((parts.map fun ((s, sense) : Skin × Float) => Task.spawn fun _ =>
     let found : Array (Path × Pt) := match flat_ s with
       | some z => if m.keeps (s.at_ 0.5 0.5) z size then #[] else (m.flats s z).map fun (_, _, f) => ((fun u => f u 0.5), z)
-      | none => (levels s (out s)).filterMap fun f =>
+      | none => (levels s (out sense s)).filterMap fun f =>
         if (f 0.37 - f 0).len + (f 0.71 - f 0).len < 1e-7 * size then none else
           -- (Mostly it is a part of a circle, which is told by far fewer places.)
           let f := drawnAt (match Path.bow f (size * 1e-10) with
@@ -888,12 +934,12 @@ def Motion.steady (m : Motion) (body : Shape) (clear : Bool := false) (times : N
   -- it drew, and the plane is taken.
   let over_ := fun ((f, z) : Path × Pt) =>
     let o := f 0.37
-    let across := (Array.range 17).map fun i => let t := i.real / 16; (f.rate t).unit.dot (z.cross (m.own 0 (f t))) / speed
+    let across := (Array.range 17).map fun i => let t := i.real / 16; (f.rate t).unit.dot (z.cross (going.at_ (f t))) / speed
     !(across.all (· > 1e-6) || across.all (· < -1e-6)) && m.keeps o z size &&
       #[0.0, 0.64, 1].all fun t => ((f t - o).dot z).abs < 1e-9 * size
   let planes := (curves.filter over_).map fun (f, z) => (f 0.37, z)
   -- Where one goes along itself, or stands still, what it draws turns back: cut there. All along, it draws nothing.
-  let goes := fun (f : Path) (t : Float) => ((f.rate t).unit.cross (m.own 0 (f t))).len / speed
+  let goes := fun (f : Path) (t : Float) => ((f.rate t).unit.cross (going.at_ (f t))).len / speed
   let cut := fun (f : Path) => (f.cutAt (goes f) 1e-7).filter fun f =>
     !inside f && (Array.range 9).any fun i => goes f ((i.real + 0.5) / 9) > 1e-7
   -- One that lies along another draws the same; and one on what another draws, where all comes back to where it began.
