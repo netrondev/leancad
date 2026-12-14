@@ -72,8 +72,15 @@ structure Shell where
   /-- how much its faces bend in, where they do the most -/
   hollow : Float
 
+/-- A sheet by the same numbers as one net, if one is as good as it: that is told sooner, and which way it looks nearer. -/
+def Skin.asNet (s : Skin) (size : Float) : Skin :=
+  if !(s.form matches .spline) || s.jets.told.isSome then s else
+    match netted s.at_ (size * held * 1e-2) with
+    | #[one] => one
+    | _ => s
+
 def facetOf (n : Net) (f : Face) : Facet := Id.run do
-  let s := n.skins[f.skin]!
+  let s := (n.skins[f.skin]!).asNet n.size
   let uses := f.loops.flatten
   let mut segs := FloatArray.empty; let mut whose : Array (Nat × Nat) := #[]; let mut bulge := 0.0
   let mut pts : Array Pt := #[]
@@ -928,8 +935,8 @@ def wall (w : Filling) (t : Tile) (p q : Nat × Nat) (guide : Table) (moments : 
     let z := ends.at_ s
     let m := e.num z.x; let n := f.num z.y
     -- (All of it is told by how long it is by then: one that shrinks to nothing, as into a corner, is there at last.)
-    let long := if apart then long * min 1 ((onSheet (n - m)).len / wide.sqrt) else long; let least := 1e-12 * w.shell.size
-    if r == 0 || long < 1e3 * least then ((m.x, m.y, time), 1.0) else if r == 1 then ((n.x, n.y, time), 1.0) else
+    let long := if apart then long * min 1 ((onSheet (n - m)).len / wide.sqrt) else long; let least := 1e-2 * held * w.shell.size
+    if r == 0 || long < 10 * least then ((m.x, m.y, time), 1.0) else if r == 1 then ((n.x, n.y, time), 1.0) else
       let moved := if apart then fun (r : Float) => let d := onSheet (guide.at_ r - g0); let w := onSheet (n - m)
           let x := (w.x * chord.x + w.y * chord.y) / wide; let y := (w.y * chord.x - w.x * chord.y) / wide
           m + ⟨(d.x * x - d.y * y) / t.wide, (d.x * y + d.y * x) / t.high, 0⟩

@@ -178,7 +178,9 @@ structure Net2 where
   m : Nat
   us : FloatArray
   vs : FloatArray
-  /-- three numbers to each place, along `v` first -/
+  /-- one of them, or some place among them -/
+  mid : Pt
+  /-- three numbers to each place, from that, along `v` first: how fast it goes is then known as well as the sheet is small -/
   pts : FloatArray
 
 /-- A number of some, or nothing past them. -/
@@ -220,7 +222,8 @@ def Net2.sum (a b pts : FloatArray) : Nat → USize → USize → USize → (x y
         (s + e' * x) (t + e' * y) (w + e' * z) (l + e * x') (m + e * y') (n + e * z')
 
 def Net2.jet (g : Net2) (u v : Float) : Jet :=
-  sum (parts g.us u) (parts g.vs v) g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  let j := sum (parts g.us u) (parts g.vs v) g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+  { j with p := g.mid + j.p }
 def Net2.at_ (g : Net2) (u v : Float) : Pt := (g.jet u v).p
 def Net2.skin (g : Net2) : Skin := { at_ := g.at_, jets := ⟨some g.jet⟩ }
 
@@ -228,12 +231,12 @@ def netPlaces (n : Nat) : FloatArray :=
   ⟨(Array.range (n + 1)).map fun i => if i = 0 then 0 else if i = n then 1 else (1 - (pi * i.real / n.real).cos) / 2⟩
 
 def net2 (f : Float → Float → Pt) (n m : Nat) : Net2 := Id.run do
-  let us := netPlaces n; let vs := netPlaces m
+  let us := netPlaces n; let vs := netPlaces m; let mid := f 0.5 0.5
   let mut pts := FloatArray.emptyWithCapacity (3 * (n + 1) * (m + 1))
   for i in [0:n + 1] do for j in [0:m + 1] do
-    let p := f (us.get! i) (vs.get! j)
+    let p := f (us.get! i) (vs.get! j) - mid
     pts := ((pts.push p.x).push p.y).push p.z
-  return ⟨n, m, us, vs, pts⟩
+  return ⟨n, m, us, vs, mid, pts⟩
 
 /-- How many places along a curve hold it to `tol`, if 16 do; and how far off it is with the most that were tried. -/
 def placesFor (f : Path) (tol : Float) : Option Nat × Float := Id.run do

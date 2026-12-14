@@ -1529,17 +1529,22 @@ def Strand.cut (s : Strand) (skins : Array Skin) (grids : Array Grid) (size : Fl
         let from_ := fun (_ : Unit) => if met then s.pass a b (max 0 (min 1 t)) k (c.u + u) (c.v + v) else none
         -- (Where the patch's plane does not tell where, as by a fold, by its two ends being on either side.)
         let sure : Bool := met && t > -0.5 && t < 1.5
-        let mut found : Option (Knot × Float × Float) := if sure then from_ () else none
-        if c.folds && found.isNone then
+        -- (On the sheet and in this step.)
+        let here := fun ((x, u, v) : Knot × Float × Float) =>
+          let along := (x.p - a.p).dot d / (h * h)
+          u ≥ -1e-8 && v ≥ -1e-8 && u ≤ 1 + 1e-8 && v ≤ 1 + 1e-8 && along ≥ -1e-6 && along ≤ 1 + 1e-6 &&
+            (x.p - a.p - d.smul along).len ≤ 2 * bulge
+        let first := if sure || !c.folds then from_ () else none
+        let mut found := if sure then first else first.filter here
+        -- (Nor where looking from its plane went off to another place: the sheet may be passed twice.)
+        if found.isNone && (c.folds || first.isSome) then
           let mid := s.below a b k 0.5 c.u c.v size
           if !mid.any fun (x : Below) => looked.any fun ((f, g) : Float × Float) => (x.u - f).abs + (x.v - g).abs < 1e-7 then
             if let some x := mid then looked := looked.push (x.u, x.v)
             found := s.through a b k mid c.u c.v size
-        if !sure && found.isNone then found := from_ ()
-        let some (x, u, v) := found | continue
-        if u < -1e-8 || v < -1e-8 || u > 1 + 1e-8 || v > 1 + 1e-8 then continue
+        if !sure && found.isNone && c.folds then found := from_ ()
+        let some (x, u, v) := found.filter here | continue
         let along := (x.p - a.p).dot d / (h * h)
-        if along < -1e-6 || along > 1 + 1e-6 || (x.p - a.p - d.smul along).len > 2 * bulge then continue
         -- (Where it only grazes the sheet the place is known the less.)
         let sin := (x.way.dot (k.normal u v).unit).abs
         if sin < 1e-2 && fenced.contains j then continue
