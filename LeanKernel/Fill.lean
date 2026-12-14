@@ -651,10 +651,17 @@ def unfolded (f : Float → Float → Pt) : Bool :=
     if (s == 0 || s == 1) && (r == 0 || r == 1) then none else
       let x := f (min 1 (s + h)) r - f (max 0 (s - h)) r; let y := f s (min 1 (r + h)) - f s (max 0 (r - h))
       some ((x.x * y.y - x.y * y.x) / (x.len * y.len + 1e-300))
-  turns.all (· > 1e-3) || turns.all (· < -1e-3)
+  turns.all (· > 1e-7) || turns.all (· < -1e-7)
 
 /-- The numbers of one with four sides, by two that go from 0 to 1 across it: what is between its sides by all four of them. -/
 def Tile.square (t : Tile) : Option (Float → Float → Pt) := do
+  -- (All of it between two numbers each way is so however many the pieces round it are.)
+  let l := t.bounds.flatMap fun (e : Bound) => #[0.0, 0.25, 0.5, 0.75, 1.0].map e.num
+  let lo := l.foldl lower l[0]!; let hi := l.foldl upper l[0]!
+  let on := fun (x a b : Float) => min (x - a).abs (x - b).abs < 1e-11
+  if t.bounds.all fun (e : Bound) => let l := #[0.0, 0.25, 0.5, 0.75, 1.0].map e.num
+      l.all (fun (p : Pt) => on p.x lo.x hi.x && on p.x l[0]!.x l[0]!.x) || l.all fun (p : Pt) => on p.y lo.y hi.y && on p.y l[0]!.y l[0]!.y then
+    return fun (s r : Float) => ⟨lo.x + (hi.x - lo.x) * s, lo.y + (hi.y - lo.y) * r, 0⟩
   guard (t.bounds.size = 4)
   let size := fun (p : Pt) => (p.x * t.wide).abs + (p.y * t.high).abs
   let near := 1e-6 * t.bounds.foldl (fun (m : Float) (e : Bound) => m + e.long) 0
@@ -1012,7 +1019,10 @@ def parted (w : Filling) (t : Tile) (p q : Nat × Nat) (f : Float → Float → 
   let sine := fun (x y : Pt) => ((long x).cross (long y)).len / ((long x).len * (long y).len + 1e-300)
   let off := fun (s : Float) => if s < 0.5 then 1e-3 else 1 - 1e-3
   let lies := fun (s : Float) => (long (on s 1 - on s 0)).len > 1e-5 * w.shell.size &&
-    (#[0.2, 0.5, 0.8] : Array Float).all fun (r : Float) => sine (on (off s) r - on s r) (on s (r + 0.01) - on s (r - 0.01)) < 0.02
+    (#[0.2, 0.5, 0.8] : Array Float).all fun (r : Float) =>
+      let x := sine (on (off s) r - on s r) (on s (r + 0.01) - on s (r - 0.01))
+      -- (One that goes off nearly along its line all the time is only thin.)
+      x < 0.02 && x < 0.1 * sine (on 0.501 r - on 0.5 r) (on 0.5 (r + 0.01) - on 0.5 (r - 0.01))
   if !(lies 0 || lies 1) then return some #[f]
   let side := fun (p : Nat × Nat) => let e := t.bounds[p.1]!
     let x := e.root t (w.goes a) p.2; let y := e.root t (w.goes b) p.2; fun (s : Float) => e.num (x + (y - x) * s)
@@ -1055,8 +1065,10 @@ def wider (w : Filling) (t : Tile) (f : Float → Float → Float × Float × Fl
 
 /-- Where and when between two moments lines along which a part of a face goes along itself come together and part another way, or
 one goes round nothing: where they go no way at all, looked for from some places; and the lines to cut the face along so that what is
-about it is told by when each place goes along itself. -/
-def turnOf (w : Filling) (t : Tile) (from_ : Array (Float × Float)) (a b : Float) : Option ((Float × Float) × Array (Bool × Float)) := do
+about it is told by when each place goes along itself, from when to when: as much of a longer stretch as lets that be the most of the
+face, as the less the lines beside it bend. -/
+def turnOf (w : Filling) (t : Tile) (from_ : Array (Float × Float)) (a b : Float) (all : Float × Float) :
+    Option (Float × Float × (Float × Float) × Array (Bool × Float)) := do
   guard t.flat.isNone
   let l := t.bounds.flatMap (·.marks)
   let lo := l.foldl lower l[0]!; let hi := l.foldl upper l[0]!; let wide := hi - lo
@@ -1065,26 +1077,32 @@ def turnOf (w : Filling) (t : Tile) (from_ : Array (Float × Float)) (a b : Floa
     let g := fun (x y : Float) => w.outAt t (u + x * wide.x) (v + y * wide.y) time
     let h := 1e-3
     #[g 0 0, (g h 0 - g (-h) 0) / (2 * h), (g 0 h - g 0 (-h)) / (2 * h)]
-  let slow := fun ((u, v) : Float × Float) => let x := rates u v m; x[1]!.abs + x[2]!.abs
-  let first ← from_[0]?
-  let (u0, v0) := (from_.foldl (init := (first, slow first)) fun (best : (Float × Float) × Float) (p : Float × Float) =>
-    let d := slow p; if d < best.2 then (p, d) else best).1
-  let x ← root (fun (x : Array Float) => (rates (u0 + x[0]! * wide.x) (v0 + x[1]! * wide.y) (m + x[2]! * (b - a))).map (· / (w.step * w.n.real)))
-    #[0, 0, 0] 1 1e-7
-  let u := u0 + x[0]! * wide.x; let v := v0 + x[1]! * wide.y; let time := m + x[2]! * (b - a)
-  guard (t.has u v && a < time && time < b)
+  let slow := fun ((u, v) : Float × Float) => let x := rates u v m; x[0]!.abs + x[1]!.abs + x[2]!.abs
+  -- (From those that are the nearest to being such, till one leads to it.)
+  let starts := ((from_.map fun (p : Float × Float) => (p, slow p)).qsort fun x y => x.2 < y.2).extract 0 8
+  let (u, v, time) ← starts.findSome? fun (((u0, v0), _) : (Float × Float) × Float) => do
+    let x ← root (fun (x : Array Float) => (rates (u0 + x[0]! * wide.x) (v0 + x[1]! * wide.y) (m + x[2]!)).map (· / (w.step * w.n.real)))
+      #[0, 0, 0] 1 1e-7
+    let u := u0 + x[0]! * wide.x; let v := v0 + x[1]! * wide.y; let time := m + x[2]!
+    -- (Or a little beside the face, for what that does to the lines on it: from the nearest there is on it.)
+    let near := fun (x lo hi : Float) => max (lo + 0.01 * (hi - lo)) (min (hi - 0.01 * (hi - lo)) x)
+    let (x, y) := (near u lo.x hi.x, near v lo.y hi.y)
+    guard ((x - u).abs < 0.2 * wide.x && (y - v).abs < 0.2 * wide.y && t.has x y && a < time && time < b)
+    return (x, y, time)
   -- As much about it as can be told so; up to the border, if that is near.
   let about := fun (r : Float) =>
     let cut := fun (x lo hi : Float) => let d := r * (hi - lo); (if x - 1.4 * d < lo then lo else x - d, if x + 1.4 * d > hi then hi else x + d)
     (cut u lo.x hi.x, cut v lo.y hi.y)
-  let r ← (Array.range 9).findSome? fun (i : Nat) =>
+  let spans := (#[1, 0.5, 0.25, 0.1, 0.05, 0.02, 0.01] : Array Float).map (fun (k : Float) => (time + (all.1 - time) * k, time + (all.2 - time) * k)) |>.push (a, b)
+  let (r, a, b) ← (Array.range 9).findSome? fun (i : Nat) =>
     let r := 0.35 * (0.6 : Float) ^ i.real; let ((a0, a1), (b0, b1)) := about r
-    if (w.timed t (fun (x y : Float) => ⟨a0 + (a1 - a0) * x, b0 + (b1 - b0) * y, 0⟩) a b).isSome then some r else none
+    spans.findSome? fun ((a, b) : Float × Float) =>
+      if (w.timed t (fun (x y : Float) => ⟨a0 + (a1 - a0) * x, b0 + (b1 - b0) * y, 0⟩) a b).isSome then some (r, a, b) else none
   let ((a0, a1), (b0, b1)) := about r
   let cuts := (if a0 > lo.x then #[(true, a0)] else #[]) ++ (if a1 < hi.x then #[(true, a1)] else #[]) ++
     (if b0 > lo.y then #[(false, b0)] else #[]) ++ (if b1 < hi.y then #[(false, b1)] else #[])
   guard !cuts.isEmpty
-  return ((u, v), cuts)
+  return (a, b, (u, v), cuts)
 
 /-- Across which of its sheet's numbers a part of a face is to be halved for a way over it that bends too much, and where: across the
 straight way, where it is the furthest from that. -/
@@ -1132,7 +1150,14 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
   let stays := times.map fun ((a, b, many) : Float × Float × Nat) =>
     staying (fun (x : Float) => let v := w.goes x; t.bounds.map fun (e : Bound) => e.seen t v) a b many
   let moments := at_ ++ stays.flatMap fun (l : Array (Float × Float × Array Nat)) => l.map (·.1)
-  for (a, b, seen) in stays.flatten do
+  for ((from_, to, _), l) in times.zip stays do
+   let (out', more') := (out, more)
+   -- (Cut where lines turn for as long as that takes, it is told anew for all of the stretch.)
+   let cutting := fun ((a, b, c) : Float × Float × (Float × Float) × Array (Bool × Float)) =>
+     more' ++ (#[(from_, a, (0, 0), #[]), (a, b, c), (b, to, (0, 0), #[])] : Array (Float × Float × (Float × Float) × Array (Bool × Float))).filter fun x => x.2.1 > x.1
+   let mut anew := false
+   for (a, b, seen) in l do
+    if anew then break
     let num := seen.map (· / 2)
     let sum := num.foldl (· + ·) 0
     if sum % 2 = 1 || b - a < 1e-9 then continue
@@ -1144,7 +1169,9 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
         let e := t.bounds[0]!; let up : Bool := (e.ups[5]!).dot (v.at_ e.pts[5]!) ≥ 0
         t.inner.find? fun ((x, y) : Float × Float) => ((t.up x y).dot (v.at_ (t.skin.at_ x y)) ≥ 0 : Bool) != up
       if let some (x, y) := other then
-        more := more.push ((w.turnOf t #[(x, y)] a b).elim (a, b, (x, y), #[(byU, if byU then x else y)]) fun c => (a, b, c))
+        match w.turnOf t #[(x, y)] a b (from_, to) with
+        | some c => out := out'; more := cutting c; anew := true
+        | none => more := more.push (a, b, (x, y), #[(byU, if byU then x else y)])
       continue
     let mut todo := #[(a, b)]
     for _ in [0:256] do
@@ -1153,7 +1180,9 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
       let halves := (todo.push ((a + b) / 2, b)).push (a, (a + b) / 2)
       let found := w.pairs t ((a + b) / 2) num
       if found.isNone && !last then
-        more := more.push ((w.turnOf t t.inner a b).elim (a, b, (0, 0), #[(byU, middle)]) fun c => (a, b, c))
+        match w.turnOf t t.inner a b (from_, to) with
+        | some c => out := out'; more := cutting c; anew := true; break
+        | none => more := more.push (a, b, (0, 0), #[(byU, middle)])
       let some (l, ways) := found | continue
       -- (What turns too far from how it is in the middle does so less in half the time; so does what comes together with another and
       -- parts from it another way.)
@@ -1162,9 +1191,8 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
         ((#[1, 2, 4] : Array Nat).findSome? fun (deg : Nat) => let x := by_ deg; if x.2.2 then some x else none).getD (by_ 8)
       let bent := (Array.range l.size).find? fun (i : Nat) => !got[i]!.2.1
       if !last && got.any (!·.2.2) then
-        if let some c := w.turnOf t (ways.flatten) a b then
-          more := more.push (a, b, c)
-          continue
+        if let some c := w.turnOf t (ways.flatten) a b (from_, to) then
+          out := out'; more := cutting c; anew := true; break
       if let some i := bent then
         if !last then
           more := more.push (a, b, (0, 0), #[bendOf t ways[i]!])
@@ -1188,9 +1216,9 @@ def walls (w : Filling) : Nat → Array (Float × Float × Nat) → Array Float 
   | deep + 1, times, at_, t =>
     let (l, more, at_) := w.wallsOf times at_ false t
     l ++ more.flatMap fun (a, b, p, cuts) =>
-      let parts := t.cut p cuts (w.shell.size * 1e-11)
+      let parts := if cuts.isEmpty then #[t] else t.cut p cuts (w.shell.size * 1e-11)
       let times := #[(a, b, max 4 (128 * (b - a)).ceil.toUInt64.toNat)]
-      if parts.size > 1 then parts.flatMap (walls w deep times at_) else (w.wallsOf times at_ true t).1
+      if parts.size > 1 || cuts.isEmpty then parts.flatMap (walls w deep times at_) else (w.wallsOf times at_ true t).1
 
 /-- The sheets an edge that stands out draws, of those that are not buried: where the one of its faces goes out and the other in. -/
 def ridges (w : Filling) (open_ : Array Bool) (e f : Bound) (s t : Tile) (fwd : Bool) : Array (Unit → Array Skin) := Id.run do
@@ -1317,7 +1345,7 @@ def tileAt (w : Filling) (parts : Array (Array (Table × Table × Table))) (i : 
 /-- The sheets all faces draw. -/
 def allWalls (w : Filling) (faces : Array (Array Bool)) (parts : Array (Array (Table × Table × Table))) : Array Skin :=
   gathered <| (Array.range w.shell.facets.size).map fun (i : Nat) => Task.spawn fun _ =>
-    if !faces[i]!.any id then #[] else w.walls 4 (stretches faces[i]!) #[] (w.tileAt parts i)
+    if !faces[i]!.any id then #[] else w.walls 8 (stretches faces[i]!) #[] (w.tileAt parts i)
 
 /-- The sheets all edges draw. -/
 def allRidges (w : Filling) (edges : Array (Array Bool)) (parts : Array (Array (Table × Table × Table))) : Array Skin :=
