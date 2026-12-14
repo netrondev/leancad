@@ -77,10 +77,22 @@ def circleOf (p q s : Pt) (tol : Float) : Option (Pt × Pt × Float) :=
     let w := ((b.smul (a.dot a) - a.smul (b.dot b)).cross n).smul (0.5 / (n.dot n))
     some (p + w, n.unit, w.len)
 
+/-- A place of a sheet, and how fast it goes there by each of its numbers. -/
+structure Jet where
+  p : Pt
+  u : Pt
+  v : Pt
+
+/-- The three of them told at once, for a map that has a quicker way to than to be asked all about the place. -/
+class Jets (f : Float → Float → Pt) where
+  told : Option (Float → Float → Jet) := none
+instance (priority := low) {f : Float → Float → Pt} : Jets f := {}
+
 /-- A sheet: a map of the unit square. -/
 structure Skin where
   at_ : Float → Float → Pt
   form : Form := .spline
+  [jets : Jets at_]
 instance : Inhabited Skin := ⟨⟨fun _ _ => default, .spline⟩⟩
 
 /-- What a smooth curve comes to at 0, told from it at `h`, `2h`, … `n h`: where the one polynomial of degree less than `n`
@@ -93,9 +105,12 @@ def limit (n : Nat) (h : Float) (f : Float → Pt) : Pt := Id.run do
     sum := sum - (f (i.toFloat * h)).smul w
   return sum
 
-def Skin.rates (s : Skin) (u v : Float) : Pt × Pt :=
-  let h := 1e-5
-  ((s.at_ (u + h) v - s.at_ (u - h) v).smul (0.5 / h), (s.at_ u (v + h) - s.at_ u (v - h)).smul (0.5 / h))
+def Skin.jet (s : Skin) (u v : Float) : Jet := match s.jets.told with
+  | some f => f u v
+  | none =>
+    let h := 1e-5
+    ⟨s.at_ u v, (s.at_ (u + h) v - s.at_ (u - h) v).smul (0.5 / h), (s.at_ u (v + h) - s.at_ u (v - h)).smul (0.5 / h)⟩
+def Skin.rates (s : Skin) (u v : Float) : Pt × Pt := let j := s.jet u v; (j.u, j.v)
 /-- Square to a sheet, by its own form if it is a plain one; at a tip, what it comes to there. -/
 def Skin.normal (s : Skin) (u v : Float) : Pt :=
   let (a, b) := s.rates u v
@@ -492,11 +507,10 @@ def onBoth (a b : Skin) (x : Array Float) (m w : Pt) (reach tol : Float) : Optio
   let mut u := u0; let mut v := v0; let mut s := s0; let mut t := t0
   let mut was := 1e300
   for _ in [0:16] do
-    let p := a.at_ u v; let q := b.at_ s t
+    let ⟨p, au, av⟩ := a.jet u v; let ⟨q, bs, bt⟩ := b.jet s t
     let off := max (p - q).len ((p - m).dot w).abs
     if off < tol * 1e-3 || (off < tol && off ≥ was * 0.5) then return some #[u, v, s, t]
     was := off
-    let (au, av) := a.rates u v; let (bs, bt) := b.rates s t
     let n := au.cross av; let k := bs.cross bt
     -- The place `p + d` with `d` square to `n`, on the other's plane and the one across.
     let e := (q - p).dot k; let f := (m - p).dot w
@@ -517,16 +531,17 @@ def knotOf (a b : Skin) (x : Array Float) (near : Pt) : Knot :=
   ⟨a.at_ x[0]! x[1]!, if w.dot near < 0 then -w else w, x⟩
 
 /-- A step along a sheet, in its numbers. -/
-def Skin.step (s : Skin) (u v : Float) (d : Pt) : Float × Float :=
-  let (a, b) := s.rates u v
-  let n := a.cross b; let k := 1 / (n.dot n)
-  ((d.cross b).dot n * k, (a.cross d).dot n * k)
+def Jet.step (j : Jet) (d : Pt) : Float × Float :=
+  let n := j.u.cross j.v; let k := 1 / (n.dot n)
+  ((d.cross j.v).dot n * k, (j.u.cross d).dot n * k)
+def Skin.step (s : Skin) (u v : Float) (d : Pt) : Float × Float := (s.jet u v).step d
 
 /-- The numbers of the point of a sheet nearest a place, from some near there. -/
 def Skin.foot (s : Skin) (p : Pt) (u v : Float) : Float × Float := Id.run do
   let mut u := u; let mut v := v; let mut was := 1e300
   for _ in [0:40] do
-    let (a, b) := s.step u v (p - s.at_ u v)
+    let j := s.jet u v
+    let (a, b) := j.step (p - j.p)
     if !(a.abs + b.abs < 1e3) then return (u, v)
     let k := min 1 (0.1 / (max a.abs b.abs + 1e-300))
     let x := max 0 (min 1 (u + k * a)); let y := max 0 (min 1 (v + k * b))
@@ -1326,8 +1341,8 @@ def Skin.footNear (s : Skin) (p : Pt) (u v near : Float) (past : Float := 0.5) (
   let mut u := u; let mut v := v; let mut was := 1e300; let mut out : Nat := 0
   let stuck : Float → Float → Bool := fun x y => x == y && (y ≤ -past || y ≥ 1 + past)
   for _ in [0:40] do
-    let d := p - s.at_ u v
-    let (x, y) := s.rates u v
+    let ⟨o, x, y⟩ := s.jet u v
+    let d := p - o
     let n := x.cross y; let q := 1 / (n.dot n)
     let a := (d.cross y).dot n * q; let b := (x.cross d).dot n * q
     if !(a.abs + b.abs < 1e3) then return some (u, v)

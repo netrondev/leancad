@@ -15,7 +15,7 @@ as it is round or farther; a number at its end stays there while the way on lead
 def Skin.closest (s : Skin) (p : Pt) (u v : Float) : Float × Float := Id.run do
   let mut u := u; let mut v := v
   for _ in [0:60] do
-    let (a, b) := s.rates u v; let o := s.at_ u v; let w := p - o
+    let ⟨o, a, b⟩ := s.jet u v; let w := p - o
     let h := 1e-4
     let uu := (s.at_ (u + h) v + s.at_ (u - h) v - o.smul 2).smul (1 / (h * h))
     let vv := (s.at_ u (v + h) + s.at_ u (v - h) - o.smul 2).smul (1 / (h * h))

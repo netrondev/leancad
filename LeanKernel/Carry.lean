@@ -181,29 +181,48 @@ structure Net2 where
   /-- three numbers to each place, along `v` first -/
   pts : FloatArray
 
-/-- The weight of each place at `t`, and at the end what they come to together. (Written as functions that call
-themselves, here and below, for what a loop carries along is put in memory at each step.) -/
-def Net2.shares (n : Nat) (xs : FloatArray) (t : Float) : Nat → Float → FloatArray → FloatArray
-  | 0, sum, l => l.push sum
-  | k + 1, sum, l =>
-    let i := n - k
-    let e := t - xs.get! i
-    -- (At a place itself all the weight is its.)
-    let w := (if i % 2 = 0 then 1.0 else -1.0) * (if i = 0 || i = n then 0.5 else 1.0) / (if e == 0 then 1e-100 else e)
-    shares n xs t k (sum + w) (l.push w)
+/-- A number of some, or nothing past them. -/
+@[inline] def look (l : FloatArray) (i : USize) : Float :=
+  if h : i < l.usize then l.uget i (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (Nat.mod_le ..)) else 0
 
-/-- The places with their weights, row after row: `i`, `j` the place that is next and `k` its first number. -/
-def Net2.sum (m : Nat) (a b pts : FloatArray) : Nat → Nat → Nat → Nat → Float → Float → Float → Float → Pt
-  | 0, _, _, _, _, x, y, z => ⟨x, y, z⟩
-  | left + 1, i, j, k, ai, x, y, z =>
-    let w := ai * b.get! j
-    let x := x + w * pts.get! k; let y := y + w * pts.get! (k + 1); let z := z + w * pts.get! (k + 2)
-    if j = m then sum m a b pts left (i + 1) 0 (k + 3) (a.get! (i + 1)) x y z else sum m a b pts left i (j + 1) (k + 3) ai x y z
+/-- The weight of a place at `t`, the first and the last each half of one. (At a place itself all the weight is its.) -/
+@[inline] def share (xs : FloatArray) (t sign : Float) (i : USize) : Float :=
+  let e := t - look xs i
+  sign * (if i == 0 || i + 1 == xs.usize then 0.5 else 1.0) / (if e == 0 then 1e-100 else e)
 
-def Net2.at_ (g : Net2) (u v : Float) : Pt :=
-  let a := shares g.n g.us u (g.n + 1) 0 (FloatArray.emptyWithCapacity (g.n + 2))
-  let b := shares g.m g.vs v (g.m + 1) 0 (FloatArray.emptyWithCapacity (g.m + 2))
-  (sum g.m a b g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 (a.get! 0) 0 0 0).smul (1 / (a.get! (g.n + 1) * b.get! (g.m + 1)))
+/-- What the weights at three moments come to together. (Written as functions that call themselves, here and below, for what a
+loop carries along is put in memory at each step.) -/
+def Net2.all (xs : FloatArray) (t h : Float) : Nat → USize → Float → Float → Float → Float → Pt
+  | 0, _, _, x, y, z => ⟨x, y, z⟩
+  | left + 1, i, s, x, y, z => all xs t h left (i + 1) (-s) (x + share xs t s i) (y + share xs (t + h) s i) (z + share xs (t - h) s i)
+
+/-- The part each place has in one between, and after it how fast that grows. -/
+def Net2.shares (xs : FloatArray) (t h : Float) (m : Pt) : Nat → USize → Float → FloatArray → FloatArray
+  | 0, _, _, l => l
+  | left + 1, i, s, l => shares xs t h m left (i + 1) (-s)
+    ((l.push (share xs t s i * m.x)).push ((share xs (t + h) s i * m.y - share xs (t - h) s i * m.z) * (0.5 / h)))
+def Net2.parts (xs : FloatArray) (t : Float) : FloatArray :=
+  let h := 1e-5; let m := all xs t h xs.size 0 1 0 0 0
+  shares xs t h ⟨1 / m.x, 1 / m.y, 1 / m.z⟩ xs.size 0 1 (.emptyWithCapacity (2 * xs.size))
+
+/-- The places with their parts, row after row: `i` and `j` where the next one's are and `k` its first number; of the row so far,
+what it comes to and how fast that grows along it; and the same of all before, and how fast that grows across. -/
+def Net2.sum (a b pts : FloatArray) : Nat → USize → USize → USize → (x y z x' y' z' : Float) → (p q r s t w l m n : Float) → Jet
+  | 0, _, _, _, _, _, _, _, _, _, p, q, r, s, t, w, l, m, n => ⟨⟨p, q, r⟩, ⟨s, t, w⟩, ⟨l, m, n⟩⟩
+  | left + 1, i, j, k, x, y, z, x', y', z', p, q, r, s, t, w, l, m, n =>
+    let c := look b j; let c' := look b (j + 1)
+    let f := look pts k; let g := look pts (k + 1); let h := look pts (k + 2)
+    let x := x + c * f; let y := y + c * g; let z := z + c * h
+    let x' := x' + c' * f; let y' := y' + c' * g; let z' := z' + c' * h
+    if j + 2 < b.usize then sum a b pts left i (j + 2) (k + 3) x y z x' y' z' p q r s t w l m n else
+      let e := look a i; let e' := look a (i + 1)
+      sum a b pts left (i + 2) 0 (k + 3) 0 0 0 0 0 0 (p + e * x) (q + e * y) (r + e * z)
+        (s + e' * x) (t + e' * y) (w + e' * z) (l + e * x') (m + e * y') (n + e * z')
+
+def Net2.jet (g : Net2) (u v : Float) : Jet :=
+  sum (parts g.us u) (parts g.vs v) g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+def Net2.at_ (g : Net2) (u v : Float) : Pt := (g.jet u v).p
+def Net2.skin (g : Net2) : Skin := { at_ := g.at_, jets := ⟨some g.jet⟩ }
 
 def netPlaces (n : Nat) : FloatArray :=
   ⟨(Array.range (n + 1)).map fun i => if i = 0 then 0 else if i = n then 1 else (1 - (pi * i.real / n.real).cos) / 2⟩
@@ -321,7 +340,7 @@ def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
       if !holds && deep < 12 then
         todo := todo ++ halves a b c d deep ((a + b) / 2) ((c + d) / 2) (e > f)
         continue
-      out := out.push ⟨net.at_, .spline⟩
+      out := out.push net.skin
       -- (One that was cut at is found again beside the cut.)
       for (u, v, by_) in tails net.at_ part do
         let (x, y) := (a + (b - a) * u, c + (d - c) * v)
