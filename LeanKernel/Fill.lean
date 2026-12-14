@@ -639,6 +639,20 @@ def Tile.cut (t : Tile) (p : Float × Float) (cuts : Array (Bool × Float)) (tol
     | #[a, b] => if a.has p.1 p.2 then (l.push b, a) else (l.push a, b)
     | _ => (l, t)) |> fun (l, t) => l.push t
 
+/-- What is between four sides by all of them, each from 0 to 1: two by the second number, where the first is 0 and 1, and two by the
+first. -/
+def amid (a b c d : Float → Pt) (s r : Float) : Pt :=
+  (a r).mix (b r) s + (c s).mix (d s) r - ((c 0).mix (c 1) s).mix ((d 0).mix (d 1) s) r
+
+/-- Whether that goes over no place twice, by the side its two ways turn to at some. (At a corner they may be one.) -/
+def unfolded (f : Float → Float → Pt) : Bool :=
+  let l := (#[0, 0.1, 0.35, 0.65, 0.9, 1] : Array Float); let h := 1e-3
+  let turns := l.flatMap fun (s : Float) => l.filterMap fun (r : Float) =>
+    if (s == 0 || s == 1) && (r == 0 || r == 1) then none else
+      let x := f (min 1 (s + h)) r - f (max 0 (s - h)) r; let y := f s (min 1 (r + h)) - f s (max 0 (r - h))
+      some ((x.x * y.y - x.y * y.x) / (x.len * y.len + 1e-300))
+  turns.all (· > 1e-3) || turns.all (· < -1e-3)
+
 /-- The numbers of one with four sides, by two that go from 0 to 1 across it: what is between its sides by all four of them. -/
 def Tile.square (t : Tile) : Option (Float → Float → Pt) := do
   guard (t.bounds.size = 4)
@@ -653,8 +667,7 @@ def Tile.square (t : Tile) : Option (Float → Float → Pt) := do
   let (j, y) ← next (b 1) #[0, i]; let c := side j y
   let (k, z) ← next (c 1) #[0, i, j]; let d := side k z
   guard (size (d 1 - a 0) < near)
-  return fun (r s : Float) =>
-    (a r).mix (c (1 - r)) s + (d (1 - s)).mix (b s) r - ((a 0).mix (a 1) r).mix ((c 1).mix (c 0) r) s
+  return fun (r s : Float) => amid a (c <| 1 - ·) (d <| 1 - ·) b s r
 
 /-- An edge in parts that each go evenly along the line between their ends: cut where it has turned far from the way it set out. -/
 def Piece.runs (q : Piece) (size : Float) : Array (Float → Knot) := Id.run do
@@ -971,10 +984,11 @@ def wall (w : Filling) (t : Tile) (p q : Nat × Nat) (guide : Table) (moments : 
 def outAt (w : Filling) (t : Tile) (u v time : Float) : Float := (t.up u v).dot ((w.goes time).at_ (t.skin.at_ u v))
 
 /-- A part of a face where each place goes along itself once from one moment to another, told by when that is: what it draws is as
-smooth there as how the moment changes from place to place, also where the lines of one moment come together and part another way. -/
-def timed (w : Filling) (t : Tile) (at_ : Float → Float → Pt) (a b : Float) : Option (Float → Float → Float × Float × Float) := do
+smooth there as how the moment changes from place to place, also where the lines of one moment come together and part another way.
+(`within`: it ends at the lines of those two moments, where it is told by them.) -/
+def timed (w : Filling) (t : Tile) (at_ : Float → Float → Pt) (a b : Float) (within : Bool := false) : Option (Float → Float → Float × Float × Float) := do
   let g := fun (p : Pt) (x : Float) => w.outAt t p.x p.y x
-  let l := (#[0, 0.5, 1, 0.25, 0.75, 0.1, 0.9] : Array Float)
+  let l := (if within then #[0.03, 0.5, 0.97, 0.25, 0.75, 0.1, 0.9] else #[0, 0.5, 1, 0.25, 0.75, 0.1, 0.9] : Array Float)
   let places := l.flatMap fun (r : Float) => l.map fun (s : Float) => at_ r s
   let up : Bool := g places[0]! a < 0
   guard (places.all fun (p : Pt) => (g p a < 0 : Bool) == up && (g p b < 0 : Bool) != up)
@@ -984,7 +998,60 @@ def timed (w : Filling) (t : Tile) (at_ : Float → Float → Pt) (a b : Float) 
   -- (Once only.)
   guard (places.all fun (p : Pt) => let x := zeroIn (g p) a b
     (#[0.2, 0.4, 0.6, 0.8] : Array Float).all fun (k : Float) => (g p (a + (x - a) * k) < 0 : Bool) == up && (g p (b + (x - b) * k) < 0 : Bool) != up)
-  return fun (r s : Float) => let p := at_ r s; (p.x, p.y, zeroIn (g p) a b)
+  return fun (r s : Float) => let p := at_ r s
+    (p.x, p.y, if (g p a < 0 : Bool) != up then a else if (g p b < 0 : Bool) == up then b else zeroIn (g p) a b)
+
+/-- What such a wall draws, in sheets with two ways all over. Where the line it has at its first or its last moment touches what is round
+the face there, its end goes off along it as the root of the time, and told by that all of the sheet sets out along the line. So it
+is told by the part of the face between the two lines and what is round it, each by its own number, and by when each place of that goes along
+itself; and by two halves of that where both ends do so. (None where that goes over itself: in less time it does not.) -/
+def parted (w : Filling) (t : Tile) (p q : Nat × Nat) (f : Float → Float → Float × Float × Float) (a b : Float) :
+    Option (Array (Float → Float → Float × Float × Float)) := Id.run do
+  let on := fun (s r : Float) => let (u, v, _) := f s r; (⟨u, v, 0⟩ : Pt)
+  let long := fun (d : Pt) => (⟨d.x * t.wide, d.y * t.high, 0⟩ : Pt)
+  let sine := fun (x y : Pt) => ((long x).cross (long y)).len / ((long x).len * (long y).len + 1e-300)
+  let off := fun (s : Float) => if s < 0.5 then 1e-3 else 1 - 1e-3
+  let lies := fun (s : Float) => (long (on s 1 - on s 0)).len > 1e-5 * w.shell.size &&
+    (#[0.2, 0.5, 0.8] : Array Float).all fun (r : Float) => sine (on (off s) r - on s r) (on s (r + 0.01) - on s (r - 0.01)) < 0.02
+  if !(lies 0 || lies 1) then return some #[f]
+  let side := fun (p : Nat × Nat) => let e := t.bounds[p.1]!
+    let x := e.root t (w.goes a) p.2; let y := e.root t (w.goes b) p.2; fun (s : Float) => e.num (x + (y - x) * s)
+  let (first, last) := (side p, side q)
+  if #[(0.0, 0.0), (1, 0), (0, 1), (1, 1)].any fun ((s, r) : Float × Float) =>
+    (long ((if r == 0 then first else last) s - on s r)).len > 1e-7 * w.shell.size then return some #[f]
+  let both := (#[0, 1] : Array Float).any fun (s : Float) => lies s &&
+    sine (first (off s) - first s) (on s 0.001 - on s 0) < 0.02 && sine (last (off s) - last s) (on s 0.999 - on s 1) < 0.02
+  let middle := fun (s : Float) => (on 0 0.5).mix (on 1 0.5) s
+  let put := fun (x y : Float) => amid (fun (r : Float) => on 0 (x + (y - x) * r)) (fun (r : Float) => on 1 (x + (y - x) * r))
+  let l := if both then #[put 0 0.5 first middle, put 0.5 1 middle last] else #[put 0 1 first last]
+  if !l.all (fun (g : Float → Float → Pt) => unfolded fun (s r : Float) => long (g s r)) then return none
+  let l := l.map (w.timed t · a b true)
+  return some (if l.all (·.isSome) then l.filterMap id else #[f])
+
+/-- A larger wall that such a one, told by where and when, is a part of: the lines of the same moments, over all the stretch of the straight
+way between its two ends that any of them takes, so on past what is round the face where one ends before another; each place by
+how far along that way it is, and square to it where the face goes along itself. Nothing, where it does not come there. -/
+def wider (w : Filling) (t : Tile) (f : Float → Float → Float × Float × Float) (a b : Float) : Float → Float → Float × Float × Float :=
+  let on := fun (s r : Float) => let (u, v, _) := f s r; (⟨u * t.wide, v * t.high, 0⟩ : Pt)
+  let o := (on 0 0).mix (on 1 0) 0.5; let d := ((on 0 1).mix (on 1 1) 0.5 - o).unit; let n : Pt := ⟨-d.y, d.x, 0⟩
+  let far := (Array.range 9).flatMap fun (i : Nat) => (Array.range 9).map fun (j : Nat) => (on (i.real / 8) (j.real / 8) - o).dot d
+  let lo := far.foldl min 1e300; let hi := far.foldl max (-1e300)
+  let line := fun (s : Float) => let p := on s 0; let q := on s 1; fun (x : Float) =>
+    ((p - o).dot n) + ((q - p).dot n) * (x - (p - o).dot d) / ((q - p).dot d + 1e-300)
+  let (first, last) := (line 0, line 1)
+  fun (s r : Float) => Id.run do
+    let time := a + (b - a) * s; let x := lo + (hi - lo) * r
+    let at_ := fun (y : Float) => let p := o + d.smul x + n.smul y; (p.x / t.wide, p.y / t.high)
+    let g := fun (y : Float) => let (u, v) := at_ y; w.outAt t u v time
+    let h := 1e-3 * (hi - lo)
+    let mut y := first x * (1 - s) + last x * s; let mut z := y + h; let mut fy := g y; let mut fz := g z
+    for _ in [0:20] do
+      if fy == fz then break
+      let next := z - fz * (z - y) / (fz - fy)
+      y := z; fy := fz; z := next; fz := g z
+      if (z - y).abs < 1e-12 * w.shell.size then break
+    let (u, v) := at_ (if (z - y).abs < 1e-9 * w.shell.size then z else 0 / 0)
+    return (u, v, time)
 
 /-- Where and when between two moments lines along which a part of a face goes along itself come together and part another way, or
 one goes round nothing: where they go no way at all, looked for from some places; and the lines to cut the face along so that what is
@@ -1028,9 +1095,20 @@ def bendOf (t : Tile) (way : Array (Float × Float)) : Bool × Float :=
   let (u, v) := way.foldl (fun (m p : Float × Float) => if off m < off p then p else m) (a, b)
   if x.abs > y.abs then (true, u) else (false, v)
 
-/-- What is drawn from one moment to another, as nets; nothing if it is buried. -/
-def drawn (w : Filling) (f : Float → Float → Pt) : Array Skin :=
-  if w.buries f 4 0 1 0 1 then #[] else netted f (w.shell.size * held)
+/-- What is drawn from one moment to another, as nets; nothing if it is buried. One whose two ways are one at a corner, as where a line
+touches what it ends at, is a part of a larger one that has two everywhere, if such is told: not so near there, but as good all over. -/
+def drawn (w : Filling) (f : Float → Float → Pt) (wide : Option (Float → Float → Pt) := none) : Array Skin :=
+  if w.buries f 4 0 1 0 1 then #[] else
+    let tol := w.shell.size * held
+    let sine := fun (s : Skin) (u v : Float) => let (a, b) := s.rates u v; (a.cross b).len / (a.len * b.len + 1e-300)
+    -- (The least square its two ways are to each other, at so many places each way.)
+    let least := fun (s : Skin) (n : Nat) => (Array.range (n * n)).foldl (init := (1 : Float)) fun (m : Float) (i : Nat) =>
+      min m (sine s ((i / n).real / (n - 1).real) ((i % n).real / (n - 1).real))
+    (netted f tol).map fun (s : Skin) =>
+      let own := least s 2
+      if own > 1e-3 then s else match wide.map (netted · tol) with
+        | some #[g] => if least g 5 > 100 * own then { s with jets := { told := s.jets.told, wide := some g.at_ } } else s
+        | _ => s
 
 /-- The sheets a part of a face draws over some stretches of time, of those that are not buried, each to be worked out yet; and the
 stretches for which the way across it is none to go by, or one goes round within it, each with a place and the lines about that it
@@ -1042,8 +1120,8 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
   let byU : Bool := (hi.x - lo.x) * t.wide > (hi.y - lo.y) * t.high
   let middle := if byU then (lo.x + hi.x) / 2 else (lo.y + hi.y) / 2
   let mut out : Array (Unit → Array Skin) := #[]; let mut more : Array (Float × Float × (Float × Float) × Array (Bool × Float)) := #[]
-  let drawn := fun (f : Float → Float → Float × Float × Float) (_ : Unit) =>
-    w.drawn fun (s r : Float) => let (u, v, time) := f s r; w.motion.move time (t.skin.at_ u v)
+  let put := fun (f : Float → Float → Float × Float × Float) (s r : Float) => let (u, v, time) := f s r; w.motion.move time (t.skin.at_ u v)
+  let drawn := fun (f : Float → Float → Float × Float × Float) (_ : Unit) => w.drawn (put f)
   let square := t.square
   let mut times := times
   if let some f := square then
@@ -1092,8 +1170,9 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
           more := more.push (a, b, (0, 0), #[bendOf t ways[i]!])
           continue
       else if b - a > 1e-6 && got.any (!·.2.2) then todo := halves; continue
-      for (f, _) in got do
-        out := out.push (drawn f)
+      let sheets := (got.zip l).map fun ((f, _), (p, q)) => (w.parted t p q f a b, f)
+      if b - a > 1e-6 && sheets.any (·.1.isNone) then todo := halves; continue
+      out := out ++ sheets.flatMap fun (l, f) => (l.getD #[f]).map fun g (_ : Unit) => w.drawn (put g) (some (put (w.wider t f a b)))
   -- (Those that follow one another and ask for the same are one.)
   more := (more.qsort fun x y => x.1 < y.1).foldl (init := #[]) fun l (a, b, cut) =>
     match l.back? with
@@ -1122,7 +1201,7 @@ def ridges (w : Filling) (open_ : Array Bool) (e f : Bound) (s t : Tile) (fwd : 
     let d := e.path.at_ (x + 1e-4) - e.path.at_ (x - 1e-4)
     (n.cross m).dot (if fwd then d.unit else -d.unit)
   let mut l : Array (Unit → Array Skin) := #[]
-  let least := sharp size e.long
+  let least := sharp size e.long; let rate := w.step * w.n.real
   if (Array.range 17).all fun (i : Nat) => out (i.real / 16) < least then return l
   -- Where either face goes along itself, in order: as two of them pass each other, where it goes along the edge, what is between them is gone
   -- and comes again on the other side.
@@ -1146,13 +1225,42 @@ def ridges (w : Filling) (open_ : Array Bool) (e f : Bound) (s t : Tile) (fwd : 
           | some (false, k) => f.root t v k
           | none => z
         let places := fun (time : Float) => let v := w.goes time; (⟨tell p x v, tell q y v, 0⟩ : Pt)
-        let slow := rooted places moments a b
-        let both := fun (r : Float) => places (easy slow a b r)
-        -- (One no wider than two borders that are one may be apart is none.)
-        if (#[0.07, 0.31, 0.5, 0.69, 0.93] : Array Float).all fun (r : Float) => let c := both r; (c.y - c.x).abs * e.long < 2e-7 * size then continue
-        let both := tabled both (size * held / e.long) 4
-        let at_ := fun (r z : Float) => let c := both.at_ r; w.motion.move (easy slow a b r) (e.path.at_ (c.x + (c.y - c.x) * z))
-        l := l.push fun (_ : Unit) => w.drawn at_
+        let mut todo := #[(a, b)]
+        for _ in [0:64] do
+          let some (a, b) := todo.back? | break
+          todo := todo.pop
+          -- Each of its two sides by a root of the time: by a place of the edge and when.
+          let side := fun (slow : Float × Float) (c : Float → Float) =>
+            (slow, tabled (fun (r : Float) => ⟨c (easy slow a b r), 0, 0⟩) (size * held / e.long) 4)
+          let on := fun ((slow, l) : (Float × Float) × Table) (r : Float) => (⟨(l.at_ r).x, easy slow a b r, 0⟩ : Pt)
+          let c := fun (time : Float) => (places time).x; let d := fun (time : Float) => (places time).y
+          let far := rooted (⟨c ·, 0, 0⟩) moments a b; let far' := rooted (⟨d ·, 0, 0⟩) moments a b
+          let slow := (min far.1 far'.1, min far.2 far'.2)
+          let (first, last) := (side slow c, side slow d)
+          -- (One no wider than two borders that are one may be apart is none.)
+          let wide := fun (r : Float) => ((on last r).x - (on first r).x).abs * e.long
+          if (#[0.07, 0.31, 0.5, 0.69, 0.93] : Array Float).all fun (r : Float) => wide r < 2e-7 * size then continue
+          let short := 0.02 * (b - a)
+          let mut sheets := #[fun (r z : Float) => (on first r).mix (on last r) z]
+          -- (By one root for both sides where but one has it, or where it has some width at that moment, all of it would set out along its
+          -- line there. So each has its own, and if both have one there, there are two halves of it.)
+          let ends := #[(0.0, far.1, far'.1), (1, far.2, far'.2)].map fun ((r, x, y) : Float × Float × Float) =>
+            let x : Bool := x < short; let y : Bool := y < short; (x != y, x && y && wide r > 1e-5 * size)
+          if ends.any fun (x, y) => x || y then
+            let (first, last) := (side far c, side far' d)
+            let line := fun (r z : Float) => (on first r).mix (on last r) z
+            let middle := (line 0 0.5).mix (line 1 0.5)
+            let put := fun (x y : Float) => amid (fun (z : Float) => line 0 (x + (y - x) * z)) (fun (z : Float) => line 1 (x + (y - x) * z))
+            sheets := if ends.any (·.2) then #[put 0 0.5 (on first) middle, put 0.5 1 middle (on last)] else #[put 0 1 (on first) (on last)]
+            if b - a > 1e-6 && !sheets.all (fun f => unfolded fun (r z : Float) => let p := f r z; ⟨p.x * e.long, p.y * rate, 0⟩) then
+              -- (Near the moment it sets out from: by the root it has gone a third of the way by a tenth of the time.)
+              let m := a + (b - a) * (if slow.2 > short then 0.1 else if slow.1 > short then 0.9 else 0.5)
+              todo := (todo.push (m, b)).push (a, m); continue
+          let put := fun (p : Pt) => w.motion.move p.y (e.path.at_ p.x)
+          let (lo, hi) := (Array.range 17).foldl (init := ((1 : Float), (0 : Float))) fun (lo, hi) (i : Nat) =>
+            let x := (on first (i.real / 16)).x; let y := (on last (i.real / 16)).x; (min lo (min x y), max hi (max x y))
+          for f in sheets do
+            l := l.push fun (_ : Unit) => w.drawn (fun (r z : Float) => put (f r z)) (some fun (r z : Float) => put ⟨lo + (hi - lo) * z, a + (b - a) * r, 0⟩)
   return l
 
 /-- Of the body's sheets where it starts, or where it stops, those with a face that has some of it left: where it goes out at the

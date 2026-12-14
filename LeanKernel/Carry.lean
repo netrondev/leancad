@@ -225,7 +225,7 @@ def Net2.jet (g : Net2) (u v : Float) : Jet :=
   let j := sum (parts g.us u) (parts g.vs v) g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
   { j with p := g.mid + j.p }
 def Net2.at_ (g : Net2) (u v : Float) : Pt := (g.jet u v).p
-def Net2.skin (g : Net2) : Skin := { at_ := g.at_, jets := ⟨some g.jet⟩ }
+def Net2.skin (g : Net2) : Skin := { at_ := g.at_, jets := { told := some g.jet } }
 
 def netPlaces (n : Nat) : FloatArray :=
   ⟨(Array.range (n + 1)).map fun i => if i = 0 then 0 else if i = n then 1 else (1 - (pi * i.real / n.real).cos) / 2⟩
