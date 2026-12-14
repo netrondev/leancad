@@ -69,6 +69,8 @@ structure Shell where
   tree : Boxes
   /-- how big the solid is itself: its sheets may go on far past it -/
   wide : Float
+  /-- how much its faces bend in, where they do the most -/
+  hollow : Float
 
 def facetOf (n : Net) (f : Face) : Facet := Id.run do
   let s := n.skins[f.skin]!
@@ -117,6 +119,20 @@ def Piece.everywhere (q : Piece) (skins : Array Skin) : Piece :=
         #[u, v] }
   { q with on }
 
+/-- How much a face bends in at a place, along the way it does the most: by how the way out of it leans against the way gone. -/
+def Facet.hollow (f : Facet) (u v : Float) : Float :=
+  if f.skin.form matches .plane .. then 0 else
+  let h := 1e-4
+  let a := (f.skin.at_ (u + h) v - f.skin.at_ (u - h) v); let b := (f.skin.at_ u (v + h) - f.skin.at_ u (v - h))
+  let m := f.up (u + h) v - f.up (u - h) v; let n := f.up u (v + h) - f.up u (v - h)
+  -- (The least `x` for which the two forms have `l - x e` nothing along some way.)
+  let e := a.dot a; let g := a.dot b; let k := b.dot b
+  let l := m.dot a; let o := 0.5 * (m.dot b + n.dot a); let q := n.dot b
+  let det := e * k - g * g
+  if !(det > 1e-12 * e * k) then 0 else
+    let mid := 0.5 * (l * k + q * e - 2 * o * g) / det; let all := (l * q - o * o) / det
+    max 0 ((max 0 (mid * mid - all)).sqrt - mid)
+
 /-- A solid by what bounds it, as it is cut up and its faces found. -/
 def Shell.of (n : Net) (side : Pt → Float) : Except String Shell := do
   let n := { n with pieces := n.pieces.map fun (q : Piece) => q.everywhere n.skins }
@@ -139,7 +155,8 @@ def Shell.of (n : Net) (side : Pt → Float) : Except String Shell := do
     let l := n.pieces[i]!.knots; let a := l[k - 1]!; let b := l[k]!
     let r := (cubic a b 0.5 - a.p.mix b.p 0.5).len * 2 + 1e-9 * n.size; let g : Pt := ⟨r, r, r⟩
     (lower a.p b.p - g, upper a.p b.p + g)
-  return ⟨n.pieces, facets, sides, n.size, side, bits, rims, .of boxes, wide⟩
+  let hollow := bits.foldl (fun (m : Float) ((i, c) : Nat × Patch) => max m ((facets[i]!).hollow c.u c.v)) 0
+  return ⟨n.pieces, facets, sides, n.size, side, bits, rims, .of boxes, wide, hollow⟩
 
 /-- How far a place is from one of those parts at the least: it is in its box, and in a layer along its own plane. -/
 def Shell.bound (s : Shell) (p : Pt) (i : Nat) : Float :=
@@ -377,29 +394,30 @@ def doubt (w : Filling) (p : Pt) : Nat → Nat → Nat
     let d := w.rough p i
     if d ≤ 0.51 * w.step then i else w.doubt p left (i + max 1 (d / w.step - 0.51).ceil.toUInt64.toNat)
 
-/-- How far a place is from the body at a moment, and how fast that grows. -/
-def offAt (w : Filling) (p : Pt) (t : Float) : Float × Float :=
-  let q := w.motion.back t p; let (d, n) := w.shell.offs q
-  (d, -(n.dot (w.goes t |>.at_ q)))
+/-- How far a place is from the body at a moment, how fast that grows, and how fast the place goes by it. -/
+def offAt (w : Filling) (p : Pt) (t : Float) : Float × Float × Float :=
+  let q := w.motion.back t p; let (d, n) := w.shell.offs q; let v := (w.goes t).at_ q
+  (d, -(n.dot v), v.len)
 
-/-- The least of that from one moment to another, or some of it below zero, by what it is at both. How far a place is from one face,
-edge or corner bends down by no more than the place's way bends (`bend`): with so much of `(t - a) (t - b)` added it bends up, is
-the same at both, and is no less between. So it is above its tangents there, and no lower than where they meet: it is asked there if
-that is below zero, and then between there and both. One that is under its own tangent is of something else that comes nearer, from
-about where those meet on. -/
-def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float → Float → Float × Float → Float
+/-- The least of that from one moment to another, or some of it below zero, by what it is at both. How far a place is from any one
+face, edge or corner, also one that is the nearest only somewhere between, bends down by no more than the place's way does, and the
+most hollow face under it by how fast it goes: with so much of `(t - a) (t - b)` added it bends up, is the same at both, and is no
+less between. So it is above its tangents there, and no lower than where they meet: it is asked there if that is below zero, and then
+between there and both. One that is under its own tangent is of something else that comes nearer somewhere between: so it is halved. -/
+def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float × Float → Float → Float × Float × Float → Float
   | 0, _, (x, _), _, (y, _) => min x y
-  | more + 1, a, (x, g), b, (y, h) =>
-    let d := b - a; let g' := g - w.bend * d / 2; let h' := h + w.bend * d / 2
-    if x < 0 || y < 0 || x + y > w.step * w.n.real * d || d < 1e-13 then min x y else
+  | more + 1, a, (x, g, v), b, (y, h, u) =>
+    let d := b - a; let fast := max u v + w.bend * d; let bend := w.bend + w.shell.hollow * fast * fast
+    let g' := g - bend * d / 2; let h' := h + bend * d / 2
+    if x < 0 || y < 0 || x + y > fast * d || d < 1e-13 then min x y else
       let m := a + (y - x - h' * d) / (g' - h')
-      let other := y < x + g' * d || x < y - h' * d
+      let other := min (y - (x + g' * d)) (x - (y - h' * d)) < -1e-15 * w.shell.size
       if !other && (g' ≥ 0 || h' ≤ 0 || x + g' * (m - a) > 0) then min x y else
-        let m := max (a + 1e-2 * d) (min (b - 1e-2 * d) (if m.isFinite then m else (a + b) / 2))
+        let m := if other || !m.isFinite then (a + b) / 2 else max (a + 1e-2 * d) (min (b - 1e-2 * d) m)
         let z := w.offAt p m
         if z.1 < 0 then z.1 else
-          let l := lowest w p more a (x, g) m z
-          if l < 0 then l else min l (lowest w p more m z b (y, h))
+          let l := lowest w p more a (x, g, v) m z
+          if l < 0 then l else min l (lowest w p more m z b (y, h, u))
 
 /-- Below zero where the body is at some moment. -/
 def side (w : Filling) (p : Pt) : Float := Id.run do
@@ -704,6 +722,11 @@ def Bound.spans (e : Bound) (t : Tile) (w : Affine) : Array (Float × Float) := 
     if x == y then out := (out.push ((i - 1).real / 16, x)).push (x, (i + 1).real / 16)
   return out.qsort fun (a b : Float × Float) => a.1 < b.1
 
+/-- How many those are, twice, and one more if the face goes out where it begins: as none are left both before they come and after they
+are gone, but the face then goes the other way. -/
+def Bound.seen (e : Bound) (t : Tile) (w : Affine) : Nat :=
+  2 * (e.spans t w).size + if (e.ups[0]!).dot (w.at_ e.pts[0]!) ≥ 0 then 1 else 0
+
 /-- The `k`th of those places. (One that is just gone is at the end it went past.) -/
 def Bound.root (e : Bound) (t : Tile) (w : Affine) (k : Nat) : Float :=
   match (e.spans t w)[k]? with
@@ -930,9 +953,10 @@ def wallsOf (w : Filling) (times : Array (Float × Float × Nat)) (at_ : Array F
   let middle := if byU then (lo.x + hi.x) / 2 else (lo.y + hi.y) / 2
   let mut out : Array (Unit → Array Skin) := #[]; let mut more : Array (Float × Float × Bool × Float) := #[]
   let stays := times.map fun ((a, b, many) : Float × Float × Nat) =>
-    staying (fun (x : Float) => let v := w.goes x; t.bounds.map fun (e : Bound) => (e.spans t v).size) a b many
+    staying (fun (x : Float) => let v := w.goes x; t.bounds.map fun (e : Bound) => e.seen t v) a b many
   let moments := at_ ++ stays.flatMap fun (l : Array (Float × Float × Array Nat)) => l.map (·.1)
-  for (a, b, num) in stays.flatten do
+  for (a, b, seen) in stays.flatten do
+    let num := seen.map (· / 2)
     let sum := num.foldl (· + ·) 0
     if sum % 2 = 1 || b - a < 1e-9 then continue
     if sum = 0 then
@@ -994,14 +1018,18 @@ def ridges (w : Filling) (open_ : Array Bool) (e f : Bound) (s t : Tile) (fwd : 
     (n.cross m).dot (if fwd then d.unit else -d.unit)
   let mut l : Array (Unit → Array Skin) := #[]
   if (Array.range 17).all fun (i : Nat) => out (i.real / 16) < 1e-7 then return l
+  -- Where either face goes along itself, in order: as two of them pass each other, where it goes along the edge, what is between them is gone
+  -- and comes again on the other side.
+  let rootsAt := fun (v : Affine) => (((Array.range (e.spans s v).size).map fun (k : Nat) => (true, k, e.root s v k)) ++
+    (Array.range (f.spans t v).size).map fun (k : Nat) => (false, k, f.root t v k)).qsort fun (x y : Bool × Nat × Float) => x.2.2 < y.2.2
   for (a0, b0, many) in stretches open_ do
-    let stays := staying (fun (x : Float) => let v := w.goes x; #[(e.spans s v).size, (f.spans t v).size]) a0 b0 many
+    let stays := staying (fun (x : Float) => let v := w.goes x; #[e.seen s v, f.seen t v] ++ (rootsAt v).map fun (c : Bool × Nat × Float) => if c.1 then 1 else 0)
+      a0 b0 many
     let moments := stays.map (·.1)
-    for (a, b, num) in stays do
+    for (a, b, _) in stays do
       if b - a < 1e-9 then continue
       let v := w.goes ((a + b) / 2)
-      let roots := ((Array.range num[0]!).map fun (k : Nat) => (true, k, e.root s v k)) ++ (Array.range num[1]!).map fun (k : Nat) => (false, k, f.root t v k)
-      let roots := roots.qsort fun (x y : Bool × Nat × Float) => x.2.2 < y.2.2
+      let roots := rootsAt v
       let ends : Array (Option (Bool × Nat) × Float) := #[(none, 0.0)] ++ (roots.map fun (x : Bool × Nat × Float) => (some (x.1, x.2.1), x.2.2)) ++ #[(none, 1.0)]
       for i in [1:ends.size] do
         let (p, x) := ends[i - 1]!; let (q, y) := ends[i]!

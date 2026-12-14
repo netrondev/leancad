@@ -1872,8 +1872,8 @@ def leaves (skins : Array Skin) (same : Array Nat) (grids : Nat → Grid) (p : P
           if (s.at_ u v - p).len < near && u > 0 && v > 0 && u < 1 && v < 1 then return true
     return false
 
-/-- Which of some numbers is nearest to one, not at either end. -/
-def placeOf (so : Array Float) (x : Float) : Nat :=
+/-- Which of some numbers is nearest to one, not at either end; the first of two. -/
+def placeOf (so : Array Float) (x : Float) : Nat := if so.size < 3 then 0 else
   (Array.range (so.size - 1)).foldl (init := 1) fun (m i : Nat) => if i > 0 && (so[i]! - x).abs < (so[m]! - x).abs then i else m
 
 /-- How far a place is from a piece, with the knot after the nearest there and how far on it is from the one before. -/
@@ -2513,7 +2513,7 @@ def Shape.cutUp (s : Shape) : Array Piece × Array Pt × Float × Array (Array N
     for j in sheets.about l[0]! (size * 2e-7) do
       let g := grids[j]!
       if p.owners.contains j || !meets l[0]! l[0]! (g.lo - pad) (g.hi + pad) then continue
-      if l.all fun q => (on g skins[j]! q size).isSome then p := join rough[j]! p j
+      if l.all fun q => (on g skins[j]! q size).isSome then p := (join rough[j]! p j).getD p
     return p).map Task.get
   -- (A border may also lie on two sheets just where those cross, and is found as their crossing again.)
   if !same.any (!·.isEmpty) && !pieces.any (fun (p : Piece) => p.owners.size > 2) then return (pieces, corners, size, same)
@@ -2537,7 +2537,7 @@ def Shape.cutUp (s : Shape) : Array Piece × Array Pt × Float × Array (Array N
         -- (Those only the second is on, with their numbers at the first's knots.)
         let mut q := q
         for j in p.owners do
-          if !q.owners.contains j then q := join rough[j]! q j
+          if !q.owners.contains j then q := (join rough[j]! q j).getD q
         out := out.set! i q
         break
     if !found then
@@ -2551,8 +2551,37 @@ def Shape.cutUp (s : Shape) : Array Piece × Array Pt × Float × Array (Array N
       for k in pals[j]! do
         if !q.owners.contains k then
           let m := (q.knots[q.knots.size / 2]!).p
-          if (on grids[k]! skins[k]! m size).isSome then q := join rough[k]! q k
+          if (on grids[k]! skins[k]! m size).isSome then q := (join rough[k]! q k).getD q
     return q).map Task.get
+  -- Two from one corner to another that are two on some sheet are not one on any other they are on: of as near to each other as a
+  -- sheet is looked for, as where a third touches it at a corner, only the nearer to that one is on it.
+  let all := (Array.range all.size).map fun (i : Nat) => Id.run do
+    let p := all[i]!
+    let mut off : Array Nat := #[]
+    for j in between.getD (min p.first p.last, max p.first p.last) #[] do
+      let q := all[j]!
+      if j = i || q.owners.size < 2 then continue
+      let x := p.knots[p.knots.size / 2]!
+      let (d, l, _) := q.foot x.p size
+      if d > size * 2e-7 then continue
+      let y := q.knots[l - 1]!; let z := q.knots[l]!
+      -- (Of each sheet both are on, its place with the one and the other, and whether it is there by the same numbers.)
+      let both := (Array.range p.owners.size).filterMap fun (m : Nat) => (q.owners.findIdx? (· == p.owners[m]!)).map fun (n : Nat) =>
+        (m, n, #[0, 1].all fun (c : Nat) => let a := y.par[2 * n + c]!; let b := z.par[2 * n + c]!
+          x.par[2 * m + c]! ≥ min a b - 1e-3 && x.par[2 * m + c]! ≤ max a b + 1e-3)
+      if both.all (·.2.2) then continue
+      let far := fun (p : Piece) (m : Nat) => let x := p.knots[p.knots.size / 2]!
+        ((skins[p.owners[m]!]!).at_ x.par[2 * m]! x.par[2 * m + 1]! - x.p).len
+      for (m, n, one) in both do
+        let a := far p m; let b := far q n
+        if one && !off.contains m && (a > b || a == b && i > j) then off := off.push m
+    if off.isEmpty || p.owners.size < off.size + 2 then return p
+    let keep := (Array.range p.owners.size).filter (!off.contains ·)
+    let less := fun (x : Knot) => { x with par := keep.flatMap fun (m : Nat) => #[x.par[2 * m]!, x.par[2 * m + 1]!] }
+    -- (What tells it between two knots is by the first two.)
+    let on := if off.any (· < 2) then fun _ _ _ => none else fun (a b : Knot) (t : Float) =>
+      (p.on a b t).map fun x => if x.par.size = 2 * p.owners.size then less x else x
+    return { p with owners := keep.map (p.owners[·]!), knots := p.knots.map less, on }
   return (all, corners, size, same)
 where
   on (g : Grid) (s : Skin) (p : Pt) (size : Float) (sure : Bool := false) : Option (Float × Float) := Id.run do
@@ -2573,14 +2602,12 @@ where
       let (u, v) := s.foot p f h
       if (s.at_ u v - p).len < near then return some (u, v)
     return none
-  join (g : Grid) (q : Piece) (k : Nat) : Piece :=
+  -- (None if some of it is not on that: one that only begins there goes off it.)
+  join (g : Grid) (q : Piece) (k : Nat) : Option Piece := do
     let s := s.skins[k]!
     let size := 1.0
-    { q with
-      owners := q.owners.push k
-      knots := q.knots.map fun x =>
-        let (u, v) := ((on g s x.p (size * 1e3) true).getD (0, 0))
-        { x with par := x.par.push u |>.push v } }
+    let knots ← q.knots.mapM fun x => (on g s x.p (size * 1e3) true).map fun (u, v) => { x with par := x.par.push u |>.push v }
+    return { q with owners := q.owners.push k, knots }
 
 /-! ### A part that goes round -/
 
