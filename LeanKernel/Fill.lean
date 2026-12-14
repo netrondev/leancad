@@ -65,14 +65,13 @@ structure Shell where
   side : Pt → Float
   /-- the faces in small parts, each with its face, and then the edges by the knots they are up to -/
   bits : Array (Nat × Patch)
-  /-- of each of those the way out in its middle, how far from there it goes, and by how much that way changes over it -/
-  fans : Array (Pt × Float × Float)
+  /-- of each of those the way out in its middle, how far from there it goes, by how much that way changes over it, and how much it
+  bends in, where it does the most -/
+  fans : Array (Pt × Float × Float × Float)
   rims : Array (Nat × Nat)
   tree : Boxes
   /-- how big the solid is itself: its sheets may go on far past it -/
   wide : Float
-  /-- how much its faces bend in, where they do the most -/
-  hollow : Float
 
 /-- A sheet by the same numbers as one net, or as a few side by side, that are as good as it: that is told sooner, and which way
 it looks nearer. -/
@@ -169,11 +168,12 @@ def Shell.of (n : Net) (side : Pt → Float) : Except String Shell := do
   let bits := (facets.mapIdx fun (i : Nat) (f : Facet) => Task.spawn fun _ =>
     (f.bits (wide / 96)).map fun ((c, du, dv) : Patch × Float × Float) =>
       let n := f.up c.u c.v
-      let (wide, fan) := (#[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] : Array (Float × Float)).foldl (init := (0.0, 0.0))
-        fun ((l, m) : Float × Float) (x, y) => let (u, v) := (max 0 (min 1 (c.u + x * du)), max 0 (min 1 (c.v + y * dv)))
-          (max l (f.skin.at_ u v - c.p).len, max m (f.up u v - n).len)
+      let (wide, fan, hollow) := (#[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] : Array (Float × Float)).foldl
+        (init := (0.0, 0.0, f.hollow c.u c.v)) fun ((l, m, k) : Float × Float × Float) (x, y) =>
+          let (u, v) := (max 0 (min 1 (c.u + x * du)), max 0 (min 1 (c.v + y * dv)))
+          (max l (f.skin.at_ u v - c.p).len, max m (f.up u v - n).len, if x == 0 || y == 0 then k else max k (f.hollow u v))
       -- (Somewhat more than it is at those.)
-      ((i, c), n, 1.1 * wide + 1e-9 * size, 1.3 * fan + 1e-6)).flatMap Task.get
+      ((i, c), n, 1.1 * wide + 1e-9 * size, 1.3 * fan + 1e-6, 1.1 * hollow)).flatMap Task.get
   let (bits, fans) := (bits.map (·.1), bits.map (·.2))
   let rims := (Array.range n.pieces.size).flatMap fun (i : Nat) => if sides[i]!.isEmpty then #[] else
     (Array.range (n.pieces[i]!.knots.size - 1)).map fun (k : Nat) => (i, k + 1)
@@ -181,8 +181,7 @@ def Shell.of (n : Net) (side : Pt → Float) : Except String Shell := do
     let l := n.pieces[i]!.knots; let a := l[k - 1]!; let b := l[k]!
     let r := (cubic a b 0.5 - a.p.mix b.p 0.5).len * 2 + 1e-9 * n.size; let g : Pt := ⟨r, r, r⟩
     (lower a.p b.p - g, upper a.p b.p + g)
-  let hollow := bits.foldl (fun (m : Float) ((i, c) : Nat × Patch) => max m ((facets[i]!).hollow c.u c.v)) 0
-  return ⟨n.pieces, facets, sides, n.size, side, bits, fans, rims, .of boxes, wide, hollow⟩
+  return ⟨n.pieces, facets, sides, n.size, side, bits, fans, rims, .of boxes, wide⟩
 
 /-- How far a place is from one of those parts at the least: it is in its box, and in a layer along its own plane. -/
 def Shell.bound (s : Shell) (p : Pt) (i : Nat) : Float :=
@@ -257,7 +256,7 @@ def Shell.offs (s : Shell) (p : Pt) : Float × Pt :=
   let (d, up) : Float × (Unit → Float × Pt) := nearestOf p (fun (i : Nat) (best : Float) =>
     if s.bound p i ≥ best then none else
       if i < s.bits.size then
-        let (n, wide, fan) := s.fans[i]!; let (j, c) := s.bits[i]!; let f := s.facets[j]!
+        let (n, wide, fan, _) := s.fans[i]!; let (j, c) := s.bits[i]!; let f := s.facets[j]!
         -- (What it is square over is no further to the side of its middle than it goes, and than the way out leans over so far.)
         let w := p - c.p; let h := w.dot n; let side := wide + best * fan
         if w.dot w - h * h > side * side || (f.skin.form.under p).any fun q => (q - p).len ≥ best then none else
@@ -284,6 +283,12 @@ def Shell.offs (s : Shell) (p : Pt) : Float × Pt :=
             told ((if (n.cross m).dot w > 0 then max g h else min g h) < 0))) s.tree (1e300, fun (_ : Unit) => (1e300, (⟨0, 0, 0⟩ : Pt)))
   if d < 1e300 then up () else (1e300, ⟨0, 0, 0⟩)
 def Shell.off (s : Shell) (p : Pt) : Float := (s.offs p).1
+
+/-- How much its faces bend in, where they do the most no further than so far from a place. -/
+def Shell.hollow (s : Shell) (p : Pt) (far : Float) : Float := go s.tree 0
+where go : Boxes → Float → Float
+  | .few l, m => l.foldl (fun (m : Float) (i, lo, hi) => if i < s.bits.size && offBox lo hi p ≤ far then max m (s.fans[i]!).2.2.2 else m) m
+  | .halves lo hi a b, m => if offBox lo hi p > far then m else go b (go a m)
 
 /-! ### The net that stands for it -/
 
@@ -433,41 +438,49 @@ between there and both. One that is under its own tangent is of something else t
 def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float × Float → Float → Float × Float × Float → Float
   | 0, _, (x, _), _, (y, _) => min x y
   | more + 1, a, (x, g, v), b, (y, h, u) =>
-    let d := b - a; let fast := max u v + w.bend * d; let bend := w.bend + w.shell.hollow * fast * fast
-    let g' := g - bend * d / 2; let h' := h + bend * d / 2
+    let d := b - a; let fast := max u v + w.bend * d
     if x < 0 || y < 0 || x + y > fast * d || d < 1e-13 then min x y else
-      let m := a + (y - x - h' * d) / (g' - h')
-      let other := min (y - (x + g' * d)) (x - (y - h' * d)) < -1e-15 * w.shell.size
-      if !other && (g' ≥ 0 || h' ≤ 0 || x + g' * (m - a) > 0) then min x y else
-        let m := if other || !m.isFinite then (a + b) / 2 else max (a + 1e-2 * d) (min (b - 1e-2 * d) m)
-        let z := w.offAt p m
-        if z.1 < 0 then z.1 else
-          let l := lowest w p more a (x, g, v) m z
-          if l < 0 then l else min l (lowest w p more m z b (y, h, u))
+    let bend := w.bend + w.shell.hollow (w.motion.back a p) (min x y + 2 * fast * d) * fast * fast
+    let g' := g - bend * d / 2; let h' := h + bend * d / 2
+    let m := a + (y - x - h' * d) / (g' - h')
+    let other := min (y - (x + g' * d)) (x - (y - h' * d)) < -1e-15 * w.shell.size
+    if !other && (g' ≥ 0 || h' ≤ 0 || x + g' * (m - a) > 0) then min x y else
+      let m := if other || !m.isFinite then (a + b) / 2 else max (a + 1e-2 * d) (min (b - 1e-2 * d) m)
+      let z := w.offAt p m
+      if z.1 < 0 then z.1 else
+        let l := lowest w p more a (x, g, v) m z
+        if l < 0 then l else min l (lowest w p more m z b (y, h, u))
 
 /-- Below zero where the body is at some moment. -/
 def side (w : Filling) (p : Pt) : Float := Id.run do
-  let mut i := 0
+  -- The stretches of moments about which it may be there, and where in each it is the deepest there by the net.
+  let mut i := 0; let mut spans : Array (Float × Nat × Nat × Nat) := #[]
   for _ in [0:w.n + 1] do
     i := w.doubt p (w.n + 1) i
     if i > w.n then break
-    let mut j := i
+    let mut j := i; let mut least := (1e300, i)
     for _ in [0:w.n] do
       let d := w.rough p j
       if d < 0 then return d
+      if d < least.1 then least := (d, j)
       if j < w.n && w.rough p (j + 1) ≤ 0.51 * w.step then j := j + 1 else break
-    -- About those, by how far it truly is.
-    let a := max 0 ((i.real - 0.51) / w.n.real); let b := min 1 ((j.real + 0.51) / w.n.real)
-    let n := j - i + 1
-    let mut at_ := a; let mut x := w.offAt p a
-    if x.1 < 0 then return x.1
-    for k in [0:n] do
-      let next := if k + 1 = n then b else a + (b - a) * (k + 1).real / n.real
-      let y := w.offAt p next
-      let d := w.lowest p 60 at_ x next y
-      if d < 0 then return d
-      at_ := next; x := y
+    spans := spans.push (least.1, least.2, i, j)
     i := j + 1
+  -- By how far it truly is: first at those, and then from one moment to the next, or to when it can have come there from so far.
+  spans := spans.qsort (·.1 < ·.1); let n := w.n.real
+  for (_, k, _) in spans do
+    let d := (w.offAt p (k.real / n)).1
+    if d < 0 then return d
+  for (_, _, first, last) in spans do
+    let mut a := max 0 ((first.real - 0.51) / n); let b := min 1 ((last.real + 0.51) / n)
+    let mut x := w.offAt p a
+    for _ in [0:last - first + 2] do
+      if x.1 < 0 then return x.1
+      if a ≥ b then break
+      let next := min b (a + max (1.02 / n) (0.9 * x.1 / (x.2.2 + 1e-300))); let y := w.offAt p next
+      let d := w.lowest p 60 a x next y
+      if d < 0 then return d
+      a := next; x := y
   -- (How far off is not told.)
   return 1e-9 * w.shell.size
 
