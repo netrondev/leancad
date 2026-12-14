@@ -151,17 +151,23 @@ def lowestIn (l : Array Pass) (tree : Boxes) (side : Pt → Float) (step : Float
   if best < 0 then best else (tree.about p best).foldl (init := best) fun (m : Float) (i : Nat) =>
     if outOf (l[i]!).box p > 0 then min m ((l[i]!).out p) else m
 
-/-- A place of a curve where something told at places, that changes no faster than the place goes, is above zero: looked for
-in halves, down to `stop`. -/
-def Path.above (f : Path) (g : Pt → Float) (stop : Float) : Nat → Float → Float → Option Pt
-  | 0, _, _ => none
-  | n + 1, t, h =>
-    let p := f t; let x := g p
-    let r := 1.2 * max (f (t - h) - p).len (f (t + h) - p).len
-    if x > 0 then some p else if x + r ≤ 0 || r ≤ stop then none else
-      match above f g stop n (t - h / 2) (h / 2) with
-      | some p => some p
-      | none => above f g stop n (t + h / 2) (h / 2)
+/-- A place of a curve that `has` something, looked for in halves, down to `stop`. `about` is what is to be known within so far of
+a place, from what was about more: nothing, if no place there has it for sure. (Not asked where only the last halves are left,
+which cost no more than that.) -/
+def Path.above {α : Type} (f : Path) (about : α → Pt → Float → Option α) (has : α → Pt → Bool) (stop : Float) :
+    Nat → α → Float → Float → Option Pt
+  | 0, _, _, _ => none
+  | n + 1, a, t, h =>
+    let p := f t
+    if has a p then some p else
+      let r := 1.2 * max (f (t - h) - p).len (f (t + h) - p).len
+      if r ≤ stop then none else
+        match (if r > 2 * stop then about a p r else some a) with
+        | none => none
+        | some a =>
+          match above f about has stop n a (t - h / 2) (h / 2) with
+          | some p => some p
+          | none => above f about has stop n a (t + h / 2) (h / 2)
 
 /-- What is found of something on a sheet: places of it, and the least and the greatest numbers it may be between. -/
 structure Bare where
@@ -350,7 +356,8 @@ def Shape.along (body : Shape) (path : Array Motion) (other : Array Skin := #[])
         let l := l.filter fun (x : Pass) => x.out p ≤ r
         if l.any fun (x : Pass) => x.holds p r && x.m.lowest body.side p r (max (r / 4) (fine / 32)) false < 0 then none else some l
       let g' : Pt := ⟨fine, fine, fine⟩
-      let mine := (boxes.meeting (box.1 - g') (box.2 + g')).map fun (j : Nat) => all[j]!
+      let those := boxes.meeting (box.1 - g') (box.2 + g')
+      let mine := those.map fun (j : Nat) => all[j]!
       -- (At three places not in one line: one that only touches the rest along a curve has none.)
       let shows := fun (l : Array Pass) (u v h k : Float) => #[(0.0, 0.0), (0.31, 0.0), (0.0, 0.31)].all fun ((a, b) : Float × Float) =>
         (lookAt s (lowestOf l body.side 0 (fine / 4) true) (u + a * h) (v + b * k) near).isSome
@@ -364,13 +371,11 @@ def Shape.along (body : Shape) (path : Array Motion) (other : Array Skin := #[])
       -- border, where that is out of all other pieces. (Not on the borders where the piece begins and ends: the next stands there.)
       let rim_ : Option Pt := match x.l.isEmpty, from_ with
         | true, some k =>
-          let bared := fun (p : Pt) =>
-            let e := max (outOf box p) (within p)
-            if e > 0 then -e else
-              let l := (boxes.about p (2 * near)).filter fun (j : Nat) => j != k
-              let d := lowestOf (l.map fun (j : Nat) => all[j]!) body.side 0 (fine / 32) true p - near
-              if d > 0 && (all[k]!).m.lowest body.side p near (fine / 32) true < 0 then -near else d
-          (#[0, 1] : Array Nat).findSome? fun (side : Nat) => Path.above (s.border side) bared (fine / 64) 16 0.5 0.5
+          let others := (those.filter fun (j : Nat) => j != k).map fun (j : Nat) => all[j]!
+          let reach := fun (l : Array Pass) (p : Pt) (r : Float) => if outOf box p > r || within p > r then none else about l p (max r near)
+          let bared := fun (l : Array Pass) (p : Pt) => outOf box p == 0 && within p ≤ 0 &&
+            lowestOf l body.side 0 (fine / 32) true p > near && !((all[k]!).m.lowest body.side p near (fine / 32) true < 0)
+          (#[0, 1] : Array Nat).findSome? fun (side : Nat) => Path.above (s.border side) reach bared (fine / 64) 16 others 0.5 0.5
         | _, _ => none
       let x : Bare := match rim_ with | some p => { x with l := #[p] } | none => x
       if flat_ || x.l.isEmpty then (s, g, box, x.l, false) else
