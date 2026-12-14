@@ -89,4 +89,39 @@ theorem rate {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] [Compl
   have := hf.hasFDerivAt.comp_hasDerivAt t hq
   rw [InnerProductSpace.toDual_apply_apply] at this; exact this
 
+/-! ### How a rigid body goes, in its own directions
+
+`Motion.twist` and `Motion.sweep` in `Carry.lean`: at a time the body is turned by `R` and slid by `c`, and a place `q` of it
+goes `R' q + c'`. Across its face there, whose normal the body has as `n`, that is `⟪R' q + c', R n⟫`, which is
+`⟪Rᵀ R' q + Rᵀ c', n⟫`; and `Rᵀ R'` is skew, so that is `⟪w + ω × q, n⟫` by six numbers of the time alone. -/
+
+/-- How fast a place of a body turned by `R` goes across its face there is how fast it goes in the body's own directions,
+`R⁻¹ v`, across the face as the body has it. -/
+theorem inner_turned {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] (R : E ≃ₗᵢ[ℝ] E) (v n : E) :
+    inner ℝ v (R n) = inner ℝ (R.symm v) n := by
+  rw [← R.inner_map_map, R.apply_symm_apply]
+
+/-- The turn's rate in the body's own directions is skew: `R` keeps lengths at all times, `Rᵀ R = 1`, whose rate is nothing. -/
+theorem skew_of_orthogonal {R : ℝ → Matrix (Fin 3) (Fin 3) ℝ} {R' : Matrix (Fin 3) (Fin 3) ℝ} {t : ℝ}
+    (h : ∀ s, (R s)ᵀ * R s = 1) (hR : ∀ i j, HasDerivAt (fun s => R s i j) (R' i j) t) :
+    ((R t)ᵀ * R')ᵀ = -((R t)ᵀ * R') := by
+  ext i j
+  have d : HasDerivAt (fun s => ((R s)ᵀ * R s) i j) (∑ k, (R' k i * R t k j + R t k i * R' k j)) t := by
+    simp only [Matrix.mul_apply, Matrix.transpose_apply]
+    exact HasDerivAt.sum fun k _ => (hR k i).mul (hR k j)
+  have c : HasDerivAt (fun s => ((R s)ᵀ * R s) i j) 0 t := by simp only [h]; exact hasDerivAt_const _ _
+  have z := d.unique c
+  have swap : ∑ k, R' k i * R t k j = ∑ k, R t k j * R' k i := Finset.sum_congr rfl fun k _ => mul_comm _ _
+  rw [Finset.sum_add_distrib, swap] at z
+  simp only [Matrix.transpose_apply, Matrix.mul_apply, Matrix.neg_apply]
+  linarith
+
+/-- A skew `A` turns about `ω`, with `ω` from its entries as `Motion.twist` takes them from the ways of three places. -/
+theorem skew_mulVec {A : Matrix (Fin 3) (Fin 3) ℝ} (hA : Aᵀ = -A) (p : Fin 3 → ℝ) :
+    A.mulVec p = crossProduct ![(A 2 1 - A 1 2) / 2, (A 0 2 - A 2 0) / 2, (A 1 0 - A 0 1) / 2] p := by
+  have e : ∀ i j, A j i = -A i j := fun i j => by simpa using congrFun (congrFun hA i) j
+  have d : ∀ i, A i i = 0 := fun i => by linarith [e i i]
+  ext i; fin_cases i <;>
+    simp [Matrix.mulVec, dotProduct, Fin.sum_univ_three, cross_apply, d, e 0 1, e 0 2, e 1 2] <;> ring
+
 end Sweep

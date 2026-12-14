@@ -45,6 +45,23 @@ def andThen (a b : Motion) : Motion := ⟨fun t p => b.move t (a.move t p), fun 
 def turning (o z : Pt) (a b : Float) : Motion :=
   ⟨fun t => turn o z (a + (b - a) * t), fun t => turn o z (-(a + (b - a) * t))⟩
 def part (m : Motion) (a b : Float) : Motion := ⟨fun t => m.move (a + (b - a) * t), fun t => m.back (a + (b - a) * t)⟩
+/-- How a rigid body goes at `t`, in its own directions: `(w, a)`, by which a point `q` of it goes `w + a × q`. (Its own way
+is `back` of the rate of `move`, so of the turn `R` and the slide `c` it is `Rᵀ(R' q + c')`, and `RᵀR'` turns about `a`.) -/
+def twist (m : Motion) (t : Float) : Pt × Pt :=
+  let w := m.own t ⟨0, 0, 0⟩
+  let x := m.own t ⟨1, 0, 0⟩ - w; let y := m.own t ⟨0, 1, 0⟩ - w; let z := m.own t ⟨0, 0, 1⟩ - w
+  (w, ⟨(y.z - z.y) / 2, (z.x - x.z) / 2, (x.y - y.x) / 2⟩)
+/-- The same at all times, worked out once from a little before 0 to a little after 1: if the body goes so, at places
+`spots` as far apart as `size`, at most so fast as `rate`. Else none, as a motion that is not rigid has no such. -/
+def twists (m : Motion) (spots : Array Pt) (size rate : Float) : Option (Float → Pt × Pt) :=
+  let past := 1 / 16
+  let l := tabledAll (fun s => let (w, a) := m.twist ((1 + 2 * past) * s - past); #[w, a]) #[rate * 1e-13, rate / size * 1e-13]
+  -- (Further off than that, as it is.)
+  let f := fun (t : Float) => let s := (t + past) / (1 + 2 * past)
+    if s < 0 || s > 1 then m.twist t else ((l[0]!).at_ s, (l[1]!).at_ s)
+  let rigid := (Array.range 13).all fun i => let t := (i.real + 0.37) / 13 * (1 + 2 * past) - past; let (w, a) := f t
+    spots.all fun p => (m.own t p - (w + a.cross p)).len < rate * 1e-9
+  if rigid then some f else none
 end Motion
 
 /-! ### A surface in three numbers -/
@@ -391,11 +408,14 @@ def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3)
   let size := (hi - lo).len
   let corners := #[lo.x, hi.x].flatMap fun x => #[lo.y, hi.y].flatMap fun y => #[lo.z, hi.z].map fun z => (⟨x, y, z⟩ : Pt)
   let rate := 1.02 * ((Array.range 65).flatMap fun i => corners.map fun p => (m.way (i.real / 64) p).len).foldl max 1e-300
+  let twist := m.twists corners size rate
   let faces := skins.map fun s => Task.spawn fun _ =>
-    -- (Each in its own share of the speed, its normal by the body's own numbers.)
+    -- (Each in its own share of the speed, its normal by the body's own numbers: how its own way goes across it.)
     let g := fun (p : Pt) =>
       let q := s.at_ p.x p.y; let n := match s.form with | .plane _ z => z | _ => (s.normal p.x p.y).unit
-      (m.way p.z q).dot (m.move p.z (q + n) - m.move p.z q) / rate
+      match twist with
+      | some f => let (w, a) := f p.z; (w + a.cross q).dot n / rate
+      | none => (m.way p.z q).dot (m.move p.z (q + n) - m.move p.z q) / rate
     let most := (Array.range 5).foldl (fun k i => (Array.range 5).foldl (fun k j => (Array.range 5).foldl (fun k l =>
       max k (g ⟨0.07 + 0.21 * i.real, 0.05 + 0.22 * j.real, 0.03 + 0.23 * l.real⟩).abs) k) k) 0
     -- (A flat one that keeps to its own plane draws a part of that.)
