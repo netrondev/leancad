@@ -2,6 +2,7 @@ import LeanKernel.Cases
 import LeanKernel.Sweep
 import LeanKernel.Roll
 import LeanKernel.Carry
+import LeanKernel.Fill
 import LeanKernel.Around
 import LeanKernel.Thread
 import LeanKernel.Closed

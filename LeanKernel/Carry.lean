@@ -357,10 +357,10 @@ def Shape.measured (s : Shape) : Shape :=
         let (u, v) := k.foot p c.u c.v; (k.at_ u v - p).len) tree size
     if s.side p < 0 then -d else d, s.plain⟩
 
-/-- The edges of a body that stand out, each as a curve. -/
+/-- The edges of a body that stand out, each as a curve. (Only on which side places are is asked of it.) -/
 def outEdges (body : Shape) (size : Float) : Array Path := Id.run do
   let skins := body.skins
-  let outs := skins.map fun s => s.looksOut body.side (size * 1e-5)
+  let outs := (skins.map fun (s : Skin) => Task.spawn fun _ => s.looksOut body.side (size * 1e-5)).map Task.get
   let mut out := #[]
   for e in seams skins size do
     if e.owners.size != 2 then continue
@@ -383,8 +383,9 @@ def outEdges (body : Shape) (size : Float) : Array Path := Id.run do
 
 /-- What a body draws under a motion taken in so many parts, each face by its branches, or else by a net of `net` boxes
 each way (the motion is to go on smoothly past its ends, or it will be by that); its ends left out if they are `clear` of
-all it is put to. -/
-def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3) (clear : Bool := false) : Shape :=
+all it is put to. `sign` tells on which side of the body a place is, if that is known at less cost than how far off it is. -/
+def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3) (clear : Bool := false)
+    (sign : Pt → Float := body.side) : Shape :=
   let skins := body.skins
   let spots := skins.flatMap fun (s : Skin) => s.places.1
   let lo := spots.foldl lower spots[0]!; let hi := spots.foldl upper spots[0]!
@@ -409,9 +410,9 @@ def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3)
       (((match branches g with | some l => l | none => level3 g net net times) : Array (Float → Float → Pt)).map fun (f : Float → Float → Pt) => Task.spawn fun _ =>
         netted (fun u v => let p := f u v; m.move p.z (s.at_ p.x p.y)) (size * held)).flatMap Task.get
   -- (And those where its sheets run through each other, which no two have as a border.)
-  let known := outEdges body size
+  let known := outEdges { body with side := sign } size
   let crossed : Array Path := if body.plain.isWhole then #[] else
-    ((body.creases fun _ => true).filter fun (e : Crease) => e.convex && !known.any fun (f : Path) => Path.within e.path f (size * 1e-7)).map (·.path)
+    ((({ body with side := sign } : Shape).creases fun _ => true).filter fun (e : Crease) => e.convex && !known.any fun (f : Path) => Path.within e.path f (size * 1e-7)).map (·.path)
   let edges := (known ++ crossed).map fun (e : Path) => Task.spawn fun _ => (Array.range times).flatMap fun k =>
     netted (fun u v => m.move ((k.real + v) / times.real) (e u)) (size * held)
   let put := fun (t : Float) => skins.map fun k => (⟨fun u v => m.move t (k.at_ u v), k.form.map (m.move t)⟩ : Skin)
