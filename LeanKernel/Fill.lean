@@ -514,14 +514,19 @@ def Facet.quads (f : Facet) (fine : Float) : Array Quad :=
     let at_ := fun (u v : Float) => let n := f.up u v; (⟨f.skin.at_ u v, n, n⟩ : Spot)
     ⟨at_ (c.u - du) (c.v - dv), at_ (c.u + du) (c.v - dv), at_ (c.u - du) (c.v + dv), at_ (c.u + du) (c.v + dv)⟩
 
+/-- The least that two faces are to turn from each other by at an edge that long for it to stand out: more than the way each looks can
+be off by, as it is known only as near as its places are. -/
+def sharp (size long : Float) : Float := max 1e-6 (4 * held * size / (long + 1e-300))
+
 /-- Of an edge its parts that stand out: where both faces are the one, all but for what is not told, it draws nothing of its own. -/
 def Shell.quads (s : Shell) (i : Nat) : Array Quad :=
   match s.sides[i]! with
   | #[(f, j), (g, k)] =>
     let f := s.facets[f]!; let g := s.facets[g]!; let a := f.uses[j]!; let b := g.uses[k]!
+    let least := sharp s.size s.pieces[i]!.length
     let l := s.pieces[i]!.knots.map fun (x : Knot) =>
       let n := f.up x.par[2 * a.slot]! x.par[2 * a.slot + 1]!; let m := g.up x.par[2 * b.slot]! x.par[2 * b.slot + 1]!
-      ((⟨x.p, n, m⟩ : Spot), decide ((n.cross m).dot (if a.fwd then x.way else -x.way) > 1e-7))
+      ((⟨x.p, n, m⟩ : Spot), decide ((n.cross m).dot (if a.fwd then x.way else -x.way) > least))
     (Array.range (l.size - 1)).filterMap fun (k : Nat) =>
       let (a, x) := l[k]!; let (b, y) := l[k + 1]!
       if x || y then some ⟨a, b, a, b⟩ else none
@@ -1110,7 +1115,8 @@ def ridges (w : Filling) (open_ : Array Bool) (e f : Bound) (s t : Tile) (fwd : 
     let d := e.path.at_ (x + 1e-4) - e.path.at_ (x - 1e-4)
     (n.cross m).dot (if fwd then d.unit else -d.unit)
   let mut l : Array (Unit → Array Skin) := #[]
-  if (Array.range 17).all fun (i : Nat) => out (i.real / 16) < 1e-7 then return l
+  let least := sharp size e.long
+  if (Array.range 17).all fun (i : Nat) => out (i.real / 16) < least then return l
   -- Where either face goes along itself, in order: as two of them pass each other, where it goes along the edge, what is between them is gone
   -- and comes again on the other side.
   let rootsAt := fun (v : Affine) => (((Array.range (e.spans s v).size).map fun (k : Nat) => (true, k, e.root s v k)) ++
@@ -1127,7 +1133,7 @@ def ridges (w : Filling) (open_ : Array Bool) (e f : Bound) (s t : Tile) (fwd : 
       for i in [1:ends.size] do
         let (p, x) := ends[i - 1]!; let (q, y) := ends[i]!
         let m := (x + y) / 2
-        if !(e.out s v m * f.out t v m < 0) || out m < 1e-7 then continue
+        if !(e.out s v m * f.out t v m < 0) || out m < least then continue
         let tell := fun (c : Option (Bool × Nat)) (z : Float) (v : Affine) => match c with
           | some (true, k) => e.root s v k
           | some (false, k) => f.root t v k
