@@ -229,7 +229,36 @@ def Net2.sum (a b pts : FloatArray) : Nat → USize → USize → USize → (x y
 def Net2.jet (g : Net2) (u v : Float) : Jet :=
   let j := sum (parts g.us u) (parts g.vs v) g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
   { j with p := g.mid + j.p }
-def Net2.at_ (g : Net2) (u v : Float) : Pt := (g.jet u v).p
+
+/-- Which of some places `t` is at, or their number. -/
+def Net2.node (xs : FloatArray) (t : Float) : Nat → USize → USize
+  | 0, i => i
+  | left + 1, i => if look xs i == t then i else node xs t left (i + 1)
+/-- The part each place has in one between, and the first there is one of: at a place itself that alone has any. -/
+def Net2.weights (xs : FloatArray) (t : Float) : FloatArray × USize :=
+  let k := node xs t xs.size 0
+  if k < xs.usize then (⟨#[1]⟩, k) else
+    let rec go : Nat → USize → Float → Float → FloatArray → FloatArray × Float
+      | 0, _, _, sum, l => (l, sum)
+      | left + 1, i, s, sum, l => let w := share xs t s i; go left (i + 1) (-s) (sum + w) (l.push w)
+    let (l, sum) := go xs.size 0 1 0 (.emptyWithCapacity xs.size)
+    (scale (1 / sum) xs.size 0 l, 0)
+where scale (m : Float) : Nat → Nat → FloatArray → FloatArray
+  | 0, _, l => l
+  | left + 1, i, l => scale m left (i + 1) (l.set! i (l.get! i * m))
+/-- What the places come to by their parts, row after row: `k` the first number of the next, `past` how many are left out between two
+rows. -/
+def Net2.place (a b pts : FloatArray) (past : USize) : Nat → USize → USize → USize → (x y z p q r : Float) → Pt
+  | 0, _, _, _, _, _, _, p, q, r => ⟨p, q, r⟩
+  | left + 1, i, j, k, x, y, z, p, q, r =>
+    let c := look b j
+    let x := x + c * look pts k; let y := y + c * look pts (k + 1); let z := z + c * look pts (k + 2)
+    if j + 1 < b.usize then place a b pts past left i (j + 1) (k + 3) x y z p q r else
+      let e := look a i
+      place a b pts past left (i + 1) 0 (k + 3 + past) 0 0 0 (p + e * x) (q + e * y) (r + e * z)
+def Net2.at_ (g : Net2) (u v : Float) : Pt :=
+  let (a, i) := weights g.us u; let (b, j) := weights g.vs v; let wide := g.vs.usize
+  g.mid + place a b g.pts (3 * (wide - b.usize)) (a.size * b.size) 0 0 (3 * (i * wide + j)) 0 0 0 0 0 0
 def Net2.skin (g : Net2) : Skin := { at_ := g.at_, jets := { told := some g.jet } }
 
 def netPlaces (n : Nat) : FloatArray :=
