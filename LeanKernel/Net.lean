@@ -1872,11 +1872,9 @@ def leaves (skins : Array Skin) (same : Array Nat) (grids : Nat → Grid) (p : P
           if (s.at_ u v - p).len < near && u > 0 && v > 0 && u < 1 && v < 1 then return true
     return false
 
-/-- The first of some rising numbers that is so much, not at either end. -/
-def placeOf (so : Array Float) (x : Float) : Nat := Id.run do
-  for i in [1:so.size - 1] do
-    if so[i]! ≥ x then return i
-  return so.size - 2
+/-- Which of some numbers is nearest to one, not at either end. -/
+def placeOf (so : Array Float) (x : Float) : Nat :=
+  (Array.range (so.size - 1)).foldl (init := 1) fun (m i : Nat) => if i > 0 && (so[i]! - x).abs < (so[m]! - x).abs then i else m
 
 /-- How far a place is from a piece, with the knot after the nearest there and how far on it is from the one before. -/
 def Piece.foot (q : Piece) (p : Pt) (size : Float) : Float × Nat × Float := Id.run do
@@ -1941,12 +1939,30 @@ def besides (pieces : Array Piece) (corners : Nat) (size : Float) : Array (Array
         if k != i && pieces[k]!.owners.contains j && !out.contains k then out := out.push k
     return out.map fun k => pieces[k]!).map Task.get
 
+/-- With a knot near each of some places along it, told as parts of its length: where its own lie close together at a corner that
+the sheets touch at, none of them may be where it is meant to be looked at. -/
+def Piece.knotted (p : Piece) (places : Array Float) : Piece := Id.run do
+  let so := p.knots.foldl (init := (#[] : Array Float)) fun (l : Array Float) (k : Knot) =>
+    l.push (if l.isEmpty then 0 else l.back! + (k.p - (p.knots[l.size - 1]!).p).len)
+  let len := so.back!
+  let mut l := #[p.knots[0]!]
+  for i in [1:so.size] do
+    let a := p.knots[i - 1]!; let b := p.knots[i]!
+    for x in places do
+      let t := (x * len - so[i - 1]!) / (so[i]! - so[i - 1]!)
+      if t > 0 && t < 1 && min t (1 - t) * (so[i]! - so[i - 1]!) > 0.1 * len then
+        if let some m := p.on a b t then
+          if m.par.size = a.par.size then l := l.push m
+    l := l.push b
+  return { p with knots := l }
+
 /-- For each sheet a piece is on, what is to its left and right at three places: a face looking
 along the sheet's normal or against it, or none. (The third is only looked at where the first two differ, unless `all` are
 asked for: most of them tell, and it is put down as the first. Two sheets that cross part what is about their edge in four,
 and the sides of the one tell of all four: at the first place the first is looked at for both, at the second the second.) -/
 def looksOf (skins : Array Skin) (side : Pt → Float) (p : Piece) (size : Float) (same : Array (Array Nat))
     (beside : Array Piece) (grids : Nat → Grid := fun i => skins[i]!.grid 1e300) (all : Bool := false) : Array (Array (Option Bool × Option Bool)) := Id.run do
+  let p := p.knotted #[0.36, 0.5, 0.66]
   let n := p.knots.size
   let mut len : Float := 0
   let mut so : Array Float := #[0]

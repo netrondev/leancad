@@ -214,18 +214,24 @@ def Table.at_ (g : Table) (t : Float) : Pt :=
   let i := min (g.parts - 1) (max 0 x).floor.toUInt64.toNat
   Table.sum g.pts (i * 24) ((x - i.real) * 8) 0 0 0 0 1 9
 
+/-- It moved, turned or stretched, all alike. -/
+def Table.map (g : Table) (f : Pt → Pt) : Table :=
+  { g with pts := (Array.range (g.pts.size / 3)).foldl (init := FloatArray.empty) fun (l : FloatArray) (i : Nat) =>
+      let p := f ⟨g.pts.get! (3 * i), g.pts.get! (3 * i + 1), g.pts.get! (3 * i + 2)⟩
+      ((l.push p.x).push p.y).push p.z }
+
 /-- Some curves worked out together at each place, each in so many parts that they keep to it as well as it is known: to its
 `tol`, or, where twice the parts bring one within ten times that not half as near again, in as many as kept to it the best.
 (What is left then is how closely its places are worked out. More parts follow that only, and are worse the more they are.)
 One that comes that near in no number of parts is in the most there are: it has places that are known less well, as where a
-way ends, and those spoil the part they are in, however near all the others are. -/
-def tabledAll (f : Float → Array Pt) (tols : Array Float) : Array Table := Id.run do
+way ends, and those spoil the part they are in, however near all the others are. The parts are doubled `rounds` times at the most. -/
+def tabledAll (f : Float → Array Pt) (tols : Array Float) (rounds : Nat := 7) : Array Table := Id.run do
   let mut pts : Array (Array Pt) := (Array.range 9).map fun i => f (i.real / 8)
   let mut parts := 1
   let table := fun (rows : Array (Array Pt)) (n k : Nat) => (⟨floats (rows.map fun (x : Array Pt) => x[k]!), n⟩ : Table)
   -- Of each the best there is, how far that is off, and whether it stays so.
   let mut best : Array (Table × Float × Bool) := (Array.range tols.size).map fun (k : Nat) => (table pts 1 k, 1e300, false)
-  for _ in [0:7] do
+  for _ in [0:rounds] do
     let n := parts; let m := 2 * n * 8
     let l := pts; let had := best
     let finer : Array (Array Pt) := (Array.range (m + 1)).map fun i => if i % 2 = 0 then l[i / 2]! else f (i.real / m.real)
@@ -243,7 +249,7 @@ def tabledAll (f : Float → Array Pt) (tols : Array Float) : Array Table := Id.
   return (Array.range tols.size).map fun (k : Nat) =>
     let (t, _, kept) := best[k]!
     if kept then t else table rows n k
-def tabled (f : Path) (tol : Float) : Table := (tabledAll (fun t => #[f t]) #[tol])[0]!
+def tabled (f : Path) (tol : Float) (rounds : Nat := 7) : Table := (tabledAll (fun t => #[f t]) #[tol] rounds)[0]!
 
 /-- The parts in a flat sheet of the line where a function that changes evenly over space is zero. -/
 def across (s : Skin) (z : Pt) (h : Pt → Float) (size : Float) : Array (Pt × Pt) := Id.run do
