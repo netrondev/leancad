@@ -72,12 +72,21 @@ structure Shell where
   /-- how much its faces bend in, where they do the most -/
   hollow : Float
 
-/-- A sheet by the same numbers as one net, if one is as good as it: that is told sooner, and which way it looks nearer. -/
+/-- A sheet by the same numbers as one net, or as a few side by side, that are as good as it: that is told sooner, and which way
+it looks nearer. -/
 def Skin.asNet (s : Skin) (size : Float) : Skin :=
   if !(s.form matches .spline) || s.jets.told.isSome then s else
-    match netted s.at_ (size * held * 1e-2) with
-    | #[one] => one
-    | _ => s
+    let l := nettedIn s.at_ (size * held * 1e-2)
+    let told := l.filterMap fun ((a, b, c, d), (s : Skin)) => s.jets.told.map ((a, b, c, d), ·)
+    if l.size == 1 then l[0]!.2 else if told.size < l.size || l.size > 64 then s else
+      let jet := fun (u v : Float) =>
+        let within := fun (x a b : Float) => (a == 0 || a ≤ x) && (b == 1 || x ≤ b)
+        match told.find? fun ((a, b, c, d), _) => within u a b && within v c d with
+        | some ((a, b, c, d), g) =>
+          let j := g ((u - a) / (b - a)) ((v - c) / (d - c))
+          (⟨j.p, j.u.smul (1 / (b - a)), j.v.smul (1 / (d - c))⟩ : Jet)
+        | none => s.jet u v
+      { at_ := fun u v => (jet u v).p, jets := { told := some jet } }
 
 def facetOf (n : Net) (f : Face) : Facet := Id.run do
   let s := (n.skins[f.skin]!).asNet n.size

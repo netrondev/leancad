@@ -311,8 +311,9 @@ def tails (near true_ : Float → Float → Pt) : Array (Float × Float × Bool 
   return out
 
 /-- A sheet as such nets, as many as hold it to `tol`: halved only across the way it is held the worst. Where one would
-go through itself it is cut, and that before all else, so that none is halved by chance beside such a place. -/
-def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
+go through itself it is cut, and that before all else, so that none is halved by chance beside such a place. With each the
+stretches of both numbers it is of. -/
+def nettedIn (f : Float → Float → Pt) (tol : Float) : Array ((Float × Float × Float × Float) × Skin) := Id.run do
   -- (On a plain surface it is that as it is, and needs no net unless it goes through itself.)
   let form := (⟨f, .spline⟩ : Skin).plainly (tol * 1e-2)
   -- (A flat one its net is as good as, and one told to be flat may be taken for wider than it is.)
@@ -322,7 +323,7 @@ def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
       let u := ((i / 16).real + 0.47) / 16; let v := ((i % 16).real + 0.53) / 16
       let (a, b) := s.rates u v; let n := a.cross b
       (form.normal (s.at_ u v)).elim 0.0 fun z => n.dot z / (a.len * b.len + 1e-300)
-    if turns.all (· > 1e-6) || turns.all (· < -1e-6) then return #[s]
+    if turns.all (· > 1e-6) || turns.all (· < -1e-6) then return #[((0, 1, 0, 1), s)]
   let halves := fun (a b c d : Float) (deep : Nat) (x y : Float) (first : Bool) =>
     if first then #[(a, x, c, d, deep + 1), (x, b, c, d, deep + 1)] else #[(a, b, c, y, deep + 1), (a, b, y, d, deep + 1)]
   let mut cuts : Array (Float × Float × Bool × Bool) := #[]
@@ -348,13 +349,14 @@ def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
       if !holds && deep < 12 then
         todo := todo ++ halves a b c d deep ((a + b) / 2) ((c + d) / 2) (e > f)
         continue
-      out := out.push net.skin
+      out := out.push ((a, b, c, d), net.skin)
       -- (One that was cut at is found again beside the cut.)
       for (u, v, by_) in tails net.at_ part do
         let (x, y) := (a + (b - a) * u, c + (d - c) * v)
         if !cuts.any fun (p, q, _) => (x - p).abs < 1e-3 && (y - q).abs < 1e-3 then cuts := cuts.push (x, y, by_)
     if cuts.size = before then break
   return out
+def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := (nettedIn f tol).map (·.2)
 
 /-! ### The sweep -/
 
