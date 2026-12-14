@@ -3474,6 +3474,12 @@ def Net.whole (n : Net) (tol : Float) : Array Whole × Array Piece × Array (Arr
   let knits : Array (Option Knitted) := ((Array.range n.faces.size).map fun (i : Nat) => Task.spawn fun _ => (do
     let l := each.getD i #[]
     guard (free i && l.size > 1)
+    -- (Two that meet also along an edge within them are not one: that would be gone along twice on it. One that has gone round to where
+    -- it began is, with the edge it ends at.)
+    guard ((Array.range at_.size).all fun (p : Nat) => joints[p]!.isSome || !(at_[p]!.size = 2 && at_[p]!.all fun (k : Nat) => group[(uses[k]!).1]! == i) ||
+      let q := n.pieces[p]!
+      (at_[p]!).all fun (k : Nat) => (q.owners.findIdx? (· == (n.faces[(uses[k]!).1]!).skin)).any fun (m : Nat) => #[2 * m, 2 * m + 1].any fun (c : Nat) =>
+        q.knots.all fun (x : Knot) => min x.par[c]!.abs (x.par[c]! - 1).abs < 1e-4)
     let own : Array (Home × (Float × Float) × (Float × Float)) ← l.mapM fun (j : Nat) => (home j).map fun (h : Home) =>
       let (u, v) := (n.faces[j]!).reach n.skins n.pieces
       let (a, b) := h.turn.back u.1 v.1; let (c, d) := h.turn.back u.2 v.2
