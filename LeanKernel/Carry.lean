@@ -187,25 +187,30 @@ structure Net2 where
 @[inline] def look (l : FloatArray) (i : USize) : Float :=
   if h : i < l.usize then l.uget i (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (Nat.mod_le ..)) else 0
 
-/-- The weight of a place at `t`, the first and the last each half of one. (At a place itself all the weight is its.) -/
+/-- How far on from a place `t` is: at it, next to nothing, so that all the weight is its. -/
+@[inline] def past (xs : FloatArray) (t : Float) (i : USize) : Float := let e := t - look xs i; if e == 0 then 1e-100 else e
+/-- The weight of a place at `t`, the first and the last each half of one. -/
 @[inline] def share (xs : FloatArray) (t sign : Float) (i : USize) : Float :=
-  let e := t - look xs i
-  sign * (if i == 0 || i + 1 == xs.usize then 0.5 else 1.0) / (if e == 0 then 1e-100 else e)
+  sign * (if i == 0 || i + 1 == xs.usize then 0.5 else 1.0) / past xs t i
 
-/-- What the weights at three moments come to together. (Written as functions that call themselves, here and below, for what a
-loop carries along is put in memory at each step.) -/
-def Net2.all (xs : FloatArray) (t h : Float) : Nat → USize → Float → Float → Float → Float → Pt
-  | 0, _, _, x, y, z => ⟨x, y, z⟩
-  | left + 1, i, s, x, y, z => all xs t h left (i + 1) (-s) (x + share xs t s i) (y + share xs (t + h) s i) (z + share xs (t - h) s i)
+/-- What the weights come to together, and each over how far it is; and the nearest place. (Written as functions that call
+themselves, here and below, for what a loop carries along is put in memory at each step.) -/
+def Net2.all (xs : FloatArray) (t : Float) : Nat → USize → Float → Float → Float → Float → USize → Float × Float × USize
+  | 0, _, _, x, y, _, k => (x, y, k)
+  | left + 1, i, s, x, y, e, k =>
+    let w := share xs t s i; let d := past xs t i
+    if d.abs < e then all xs t left (i + 1) (-s) (x + w) (y + w / d) d.abs i else all xs t left (i + 1) (-s) (x + w) (y + w / d) e k
 
-/-- The part each place has in one between, and after it how fast that grows. -/
-def Net2.shares (xs : FloatArray) (t h : Float) (m : Pt) : Nat → USize → Float → FloatArray → FloatArray
-  | 0, _, _, l => l
-  | left + 1, i, s, l => shares xs t h m left (i + 1) (-s)
-    ((l.push (share xs t s i * m.x)).push ((share xs (t + h) s i * m.y - share xs (t - h) s i * m.z) * (0.5 / h)))
+/-- The part each place has in one between, and after it how fast that grows: of `c = w / Σ w`, `w` one over how far it is, that is
+`c (Σ c / e - 1 / e)`. The nearest one's is what the others' take, as all together are ever one. -/
+def Net2.shares (xs : FloatArray) (t m n : Float) (near : USize) : Nat → USize → Float → Float → FloatArray → FloatArray
+  | 0, _, _, sum, l => l.set! (2 * near.toNat + 1) (-sum)
+  | left + 1, i, s, sum, l =>
+    let c := share xs t s i * m; let d := if i == near then 0 else c * (n - 1 / past xs t i)
+    shares xs t m n near left (i + 1) (-s) (sum + d) ((l.push c).push d)
 def Net2.parts (xs : FloatArray) (t : Float) : FloatArray :=
-  let h := 1e-5; let m := all xs t h xs.size 0 1 0 0 0
-  shares xs t h ⟨1 / m.x, 1 / m.y, 1 / m.z⟩ xs.size 0 1 (.emptyWithCapacity (2 * xs.size))
+  let (x, y, k) := all xs t xs.size 0 1 0 0 1e300 0
+  shares xs t (1 / x) (y / x) k xs.size 0 1 0 (.emptyWithCapacity (2 * xs.size))
 
 /-- The places with their parts, row after row: `i` and `j` where the next one's are and `k` its first number; of the row so far,
 what it comes to and how fast that grows along it; and the same of all before, and how fast that grows across. -/
