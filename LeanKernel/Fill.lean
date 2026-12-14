@@ -250,6 +250,7 @@ def Shell.offs (s : Shell) (p : Pt) : Float × Pt :=
   let (d, i) := nearestOf p (fun (i : Nat) (best : Float) =>
     if s.bound p i ≥ best then best else
       if i < s.bits.size then
+        if ((s.facets[s.bits[i]!.1]!).skin.form.under p).any fun q => (q - p).len ≥ best then best else
         let (f, u, v, q) := foot i
         let d := (q - p).len
         -- (Only where it is square over it: past a border of the sheet the nearest is an edge's, that tells the side there.)

@@ -114,8 +114,8 @@ def Skin.jet (s : Skin) (u v : Float) : Jet := match s.jets.told with
     ⟨s.at_ u v, (s.at_ (u + h) v - s.at_ (u - h) v).smul (0.5 / h), (s.at_ u (v + h) - s.at_ u (v - h)).smul (0.5 / h)⟩
 def Skin.rates (s : Skin) (u v : Float) : Pt × Pt := let j := s.jet u v; (j.u, j.v)
 /-- Square to a sheet, by its own form if it is a plain one; at a tip, what it comes to there. -/
-def Skin.normal (s : Skin) (u v : Float) : Pt :=
-  let (a, b) := s.rates u v
+def Skin.normal (s : Skin) (u v : Float) (j : Jet := s.jet u v) : Pt :=
+  let (a, b) := (j.u, j.v)
   let n := a.cross b
   let n := if n.dot n > 1e-18 * (a.dot a) * (a.dot a) + 1e-18 * (b.dot b) * (b.dot b) then n else
     limit 4 2e-3 fun h => let (a, b) := s.rates (u + (0.5 - u) * h) (v + (0.5 - v) * h); (a.cross b).unit
@@ -570,21 +570,20 @@ def Form.under (f : Form) (p : Pt) : Option Pt := do
 much more as it bends, so that one further off than it bends round is found as well. -/
 def Skin.under (s : Skin) (p : Pt) (u v : Float) : Float × Float := Id.run do
   if let some q := s.form.under p then return s.foot q u v
-  let mut u := u; let mut v := v
-  let h := 1e-4
-  for _ in [0:12] do
-    let j := s.jet u v
-    let n := fun (u v : Float) => (s.normal u v).unit
-    let far := (p - j.p).dot (n u v)
-    let bent := fun (a b : Pt) => (a - b).smul (0.5 * far / h)
-    let j := { j with u := j.u + bent (n (u + h) v) (n (u - h) v), v := j.v + bent (n u (v + h)) (n u (v - h)) }
-    let (a, b) := j.step (p - j.p - (n u v).smul far)
+  let mut u := u; let mut v := v; let mut was := 0.0; let mut bent : Pt × Pt := default
+  for _ in [0:20] do
+    let j := s.jet u v; let n := (s.normal u v j).unit; let far := (p - j.p).dot n
+    -- (How it bends is about the same from one step to the next: told again only where those do not close in.)
+    let h := 1e-4; let n' := fun (u v : Float) => (s.normal u v).unit
+    if was == 0 then bent := ((n' (u + h) v - n' (u - h) v).smul (0.5 / h), (n' u (v + h) - n' u (v - h)).smul (0.5 / h))
+    let (a, b) := ({ j with u := j.u + bent.1.smul far, v := j.v + bent.2.smul far } : Jet).step (p - j.p - n.smul far)
     if !(a.abs + b.abs < 1e3) then break
     let k := min 1 (0.1 / (max a.abs b.abs + 1e-300))
     let x := max 0 (min 1 (u + k * a)); let y := max 0 (min 1 (v + k * b))
     let much := (x - u).abs + (y - v).abs
     u := x; v := y
     if much < 1e-11 then return (u, v)
+    was := if was > 0 && much > 0.2 * was then 0 else much
   return s.foot p u v
 
 /-- Whether a number of a sheet is one of its borders', or next to it. -/
