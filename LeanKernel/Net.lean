@@ -554,6 +554,39 @@ def Skin.foot (s : Skin) (p : Pt) (u v : Float) : Float × Float := Id.run do
     was := much
   return (u, v)
 
+/-- The place of a plain surface nearest another. -/
+def Form.under (f : Form) (p : Pt) : Option Pt := do
+  let n ← (f.half p).normal p
+  return p - match f.half p with
+    | .spline => ⟨0, 0, 0⟩
+    | .plane o _ => n.smul ((p - o).dot n)
+    | .cyl o z r => let w := p - o; n.smul ((w - z.smul (w.dot z)).len - r)
+    | .cone o z r k => let w := p - o; let h := w.dot z; n.smul (((w - z.smul h).len - (r + k * h)) / (1 + k * k).sqrt)
+    | .ball o r => n.smul ((p - o).len - r)
+    | .ring o z R r => let w := p - o; let h := w.dot z; let d := (w - z.smul h).len - R
+      n.smul ((d * d + h * h).sqrt * (if R < 0 then -1 else 1) - r * (if R < 0 then -1 else 1))
+
+/-- The same from a place however far off: on the sheet by way of what is so far from it all along, whose rates are the sheet's with as
+much more as it bends, so that one further off than it bends round is found as well. -/
+def Skin.under (s : Skin) (p : Pt) (u v : Float) : Float × Float := Id.run do
+  if let some q := s.form.under p then return s.foot q u v
+  let mut u := u; let mut v := v
+  let h := 1e-4
+  for _ in [0:12] do
+    let j := s.jet u v
+    let n := fun (u v : Float) => (s.normal u v).unit
+    let far := (p - j.p).dot (n u v)
+    let bent := fun (a b : Pt) => (a - b).smul (0.5 * far / h)
+    let j := { j with u := j.u + bent (n (u + h) v) (n (u - h) v), v := j.v + bent (n u (v + h)) (n u (v - h)) }
+    let (a, b) := j.step (p - j.p - (n u v).smul far)
+    if !(a.abs + b.abs < 1e3) then break
+    let k := min 1 (0.1 / (max a.abs b.abs + 1e-300))
+    let x := max 0 (min 1 (u + k * a)); let y := max 0 (min 1 (v + k * b))
+    let much := (x - u).abs + (y - v).abs
+    u := x; v := y
+    if much < 1e-11 then return (u, v)
+  return s.foot p u v
+
 /-- Whether a number of a sheet is one of its borders', or next to it. -/
 def rim (t : Float) : Bool := t.abs < 1e-4 || (t - 1).abs < 1e-4
 

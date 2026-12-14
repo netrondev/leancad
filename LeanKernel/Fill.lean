@@ -237,7 +237,7 @@ def Shell.holds (s : Shell) (f : Facet) (p : Pt) (u v : Float) : Bool :=
 that grows the fastest, which is by as much as one goes. -/
 def Shell.offs (s : Shell) (p : Pt) : Float × Pt :=
   let foot := fun (i : Nat) => let (j, c) := s.bits[i]!; let f := s.facets[j]!
-    let (u, v) := f.skin.foot p c.u c.v; (f, u, v, f.skin.at_ u v)
+    let (u, v) := f.skin.under p c.u c.v; (f, u, v, f.skin.at_ u v)
   let (d, i) := nearestOf p (fun (i : Nat) (best : Float) =>
     if s.bound p i ≥ best then best else
       if i < s.bits.size then
