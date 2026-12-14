@@ -1535,9 +1535,13 @@ def Strand.cut (s : Strand) (skins : Array Skin) (grids : Array Grid) (size : Fl
           u ≥ -1e-8 && v ≥ -1e-8 && u ≤ 1 + 1e-8 && v ≤ 1 + 1e-8 && along ≥ -1e-6 && along ≤ 1 + 1e-6 &&
             (x.p - a.p - d.smul along).len ≤ 2 * bulge
         let first := if sure || !c.folds then from_ () else none
+        -- (And by as much of the step as that is, it may be over the patch where its plane says it is beside it.)
+        let part := min 1 slack
+        let beside := !met && (u.abs - part * ((d.cross sv).dot n * nn).abs) * g.nu.real < 1.2 &&
+          (v.abs - part * ((su.cross d).dot n * nn).abs) * g.nv.real < 1.2
         let mut found := if sure then first else first.filter here
         -- (Nor where looking from its plane went off to another place: the sheet may be passed twice.)
-        if found.isNone && (c.folds || first.isSome) then
+        if found.isNone && (c.folds || first.isSome || beside) then
           let mid := s.below a b k 0.5 c.u c.v size
           if !mid.any fun (x : Below) => looked.any fun ((f, g) : Float × Float) => (x.u - f).abs + (x.v - g).abs < 1e-7 then
             if let some x := mid then looked := looked.push (x.u, x.v)
