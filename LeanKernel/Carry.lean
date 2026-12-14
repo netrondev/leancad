@@ -686,10 +686,15 @@ def Motion.flats (m : Motion) (s : Skin) (z : Pt) : Array (Float × Float × (Fl
     let sign := up ((a + b) / 2)
     let on := (Array.range n).filter fun k => sign[k]! != sign[(k + 1) % n]!
     if on.size != 2 then continue
+    let fast := 1e-8 * l.foldl (fun d p => max d (m.own ((a + b) / 2) p).len) 0
     let end_ := fun (k : Nat) (t : Float) =>
       let p := l[k]!; let q := l[(k + 1) % n]!
-      let x := h t k; let y := h t ((k + 1) % n)
-      p.mix q (max 0 (min 1 (x / (x - y))))
+      let far := fun (t : Float) => let x := h t k; let y := h t ((k + 1) % n); (x / (x - y), max x.abs y.abs)
+      -- (Where all of the side comes to it at once that is nothing over nothing: told by what it goes to from inside.)
+      let x := if (far t).2 > fast then (far t).1 else
+        let d := (if t < (a + b) / 2 then 1e-4 else -1e-4) * (b - a); let on := fun (i : Float) => (far (t + i * d)).1
+        3 * (on 1 - on 2) + on 3
+      p.mix q (max 0 (min 1 x))
     out := out.push (a, b, fun u t => (end_ on[0]! t).mix (end_ on[1]! t) u)
   return out
 
