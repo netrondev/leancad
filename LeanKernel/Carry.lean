@@ -283,8 +283,20 @@ def tails (near true_ : Float → Float → Pt) : Array (Float × Float × Bool 
       if inside u && inside v then out := out.push (u, v, p.abs > q.abs, p.abs ≤ q.abs)
   return out
 
+/-- The parts that a sheet's numbers are cut in at the places where it begins to go through itself, each right across the part that
+such a place is in, and the lines they are cut along. -/
+def slitAt (cuts : Array (Float × Float × Bool × Bool)) : Array (Float × Float × Float × Float) × Array Slit :=
+  cuts.foldl (init := ((#[(0.0, 1.0, 0.0, 1.0)], #[]) : Array (Float × Float × Float × Float) × Array Slit)) fun (rooms, slits) (x, y, byU, byV) =>
+    rooms.foldl (init := ((#[], slits) : Array (Float × Float × Float × Float) × Array Slit)) fun (out, slits) (a, b, c, d) =>
+      if !(a < x && x < b && c < y && y < d) then (out.push (a, b, c, d), slits) else
+        let wide : Array (Float × Float) := if byU then #[(a, x), (x, b)] else #[(a, b)]
+        let high : Array (Float × Float) := if byV then #[(c, y), (y, d)] else #[(c, d)]
+        let more : Array Slit := (if byU then #[⟨true, x, c, d, y⟩] else #[]) ++ (if byV then #[⟨false, y, a, b, x⟩] else #[])
+        (out ++ wide.flatMap fun ((a, b) : Float × Float) => high.map fun ((c, d) : Float × Float) => (a, b, c, d), slits ++ more)
+
 /-- A sheet as such nets, as many as hold it to `tol`: halved only across the way it is held the worst. Where one would
-go through itself it is cut, and that before all else, so that none is halved by chance beside such a place. -/
+go through itself it is cut, and that before all else, so that none is halved by chance beside such a place. Each knows what
+part of the sheet it is: they are for finding what meets, and are put together again once that is known. -/
 def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
   -- (On a plain surface it is that as it is, and needs no net unless it goes through itself.)
   let form := (⟨f, .spline⟩ : Skin).plainly (tol * 1e-2)
@@ -299,35 +311,45 @@ def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
   let halves := fun (a b c d : Float) (deep : Nat) (x y : Float) (first : Bool) =>
     if first then #[(a, x, c, d, deep + 1), (x, b, c, d, deep + 1)] else #[(a, b, c, y, deep + 1), (a, b, y, d, deep + 1)]
   let mut cuts : Array (Float × Float × Bool × Bool) := #[]
-  let mut out := #[]
+  let mut out : Array (Net2 × (Float × Float) × (Float × Float)) := #[]
+  let mut slits : Array Slit := #[]
   for _ in [0:4] do
     out := #[]
     let before := cuts.size
-    let mut todo := cuts.foldl (init := #[(0.0, 1.0, 0.0, 1.0, 0)]) fun l (x, y, byU, byV) => l.flatMap fun (a, b, c, d, deep) =>
-      if a < x && x < b && c < y && y < d then
-        (if byU then halves a b c d deep x y true else #[(a, b, c, d, deep)]).flatMap fun (a, b, c, d, deep) =>
-          if byV then halves a b c d deep x y false else #[(a, b, c, d, deep)]
-      else #[(a, b, c, d, deep)]
-    for _ in [0:1024] do
-      let some (a, b, c, d, deep) := todo.back? | break
-      todo := todo.pop
-      let part := fun (u v : Float) => f (a + (b - a) * u) (c + (d - c) * v)
-      let most := fun (l : Array (Option Nat × Float)) => l.foldl (init := (some 1, 0.0)) fun (m, e) (x, f) =>
-        ((match m, x with | some m, some x => some (max m x) | _, _ => none), max e f)
-      let (n, e) := most (#[0.0, 0.37, 0.71, 1].map fun v => placesFor (fun u => part u v) tol)
-      let (m, f) := most (#[0.0, 0.37, 0.71, 1].map fun u => placesFor (fun v => part u v) tol)
-      let net := net2 part (n.getD 16) (m.getD 16)
-      let holds := n.isSome && m.isSome && #[(0.53, 0.21), (0.17, 0.55), (0.86, 0.84)].all fun (u, v) => (net.at_ u v - part u v).len < 4 * tol
-      if !holds && deep < 12 then
-        todo := todo ++ halves a b c d deep ((a + b) / 2) ((c + d) / 2) (e > f)
-        continue
-      out := out.push ⟨net.at_, .spline⟩
-      -- (One that was cut at is found again beside the cut.)
-      for (u, v, by_) in tails net.at_ part do
-        let (x, y) := (a + (b - a) * u, c + (d - c) * v)
-        if !cuts.any fun (p, q, _) => (x - p).abs < 1e-3 && (y - q).abs < 1e-3 then cuts := cuts.push (x, y, by_)
+    let (rooms, lines) := slitAt cuts
+    slits := lines
+    let mut todo := rooms.map fun ((a, b, c, d) : Float × Float × Float × Float) => ((a, b, c, d, 0) : Float × Float × Float × Float × Nat)
+    let mut tried := 0
+    for _ in [0:13] do
+      if todo.isEmpty then break
+      tried := tried + todo.size
+      -- (Once there are so many of them they are left as they are.)
+      let most_ := if tried > 1024 then 0 else 12
+      let done := (todo.map fun ((a, b, c, d, deep) : Float × Float × Float × Float × Nat) => Task.spawn fun _ =>
+        let part := fun (u v : Float) => f (a + (b - a) * u) (c + (d - c) * v)
+        let most := fun (l : Array (Option Nat × Float)) => l.foldl (init := (some 1, 0.0)) fun (m, e) (x, f) =>
+          ((match m, x with | some m, some x => some (max m x) | _, _ => none), max e f)
+        let (n, e) := most (#[0.0, 0.37, 0.71, 1].map fun v => placesFor (fun u => part u v) tol)
+        let (m, f) := most (#[0.0, 0.37, 0.71, 1].map fun u => placesFor (fun v => part u v) tol)
+        let net := net2 part (n.getD 16) (m.getD 16)
+        let holds := n.isSome && m.isSome && #[(0.53, 0.21), (0.17, 0.55), (0.86, 0.84)].all fun (u, v) => (net.at_ u v - part u v).len < 4 * tol
+        ((if !holds && deep < most_ then .inl (halves a b c d deep ((a + b) / 2) ((c + d) / 2) (e > f))
+          else .inr (net, (tails net.at_ part).map fun ((u, v, by_) : Float × Float × Bool × Bool) => (a + (b - a) * u, c + (d - c) * v, by_))) :
+            Array (Float × Float × Float × Float × Nat) ⊕ (Net2 × Array (Float × Float × Bool × Bool)))).map Task.get
+      let mut next : Array (Float × Float × Float × Float × Nat) := #[]
+      for ((a, b, c, d, _), got) in todo.zip done do
+        match got with
+        | .inl more => next := next ++ more
+        | .inr (net, tips) =>
+          out := out.push (net, (a, b), (c, d))
+          -- (One that was cut at is found again beside the cut.)
+          for (x, y, by_) in tips do
+            if !cuts.any fun (p, q, _) => (x - p).abs < 1e-3 && (y - q).abs < 1e-3 then cuts := cuts.push (x, y, by_)
+      todo := next
     if cuts.size = before then break
-  return out
+  let key := f 0.377 0.619; let lines := slits
+  return out.map fun ((net, us, vs) : Net2 × (Float × Float) × (Float × Float)) =>
+    (Skin.mk (of := ⟨some ⟨f, key, us, vs, lines⟩⟩) net.at_ .spline : Skin)
 
 /-! ### The sweep -/
 
@@ -412,8 +434,7 @@ def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3)
   let known := outEdges body size
   let crossed : Array Path := if body.plain.isWhole then #[] else
     ((body.creases fun _ => true).filter fun (e : Crease) => e.convex && !known.any fun (f : Path) => Path.within e.path f (size * 1e-7)).map (·.path)
-  let edges := (known ++ crossed).map fun (e : Path) => Task.spawn fun _ => (Array.range times).flatMap fun k =>
-    netted (fun u v => m.move ((k.real + v) / times.real) (e u)) (size * held)
+  let edges := (known ++ crossed).map fun (e : Path) => Task.spawn fun _ => netted (fun u v => m.move v (e u)) (size * held)
   let put := fun (t : Float) => skins.map fun k => (⟨fun u v => m.move t (k.at_ u v), k.form.map (m.move t)⟩ : Skin)
   let ends := if clear then #[] else put 0 ++ put 1
   -- (As deep as the body is there at some time: what is all within the solid bounds nothing.)
@@ -480,8 +501,8 @@ def Motion.turnsBackAt (m : Motion) (f : Path) (x d : Float) (back : Float → F
 /-- Where, from `x` to `y`, what depends on a place and a time comes the nearest to nothing, for each time from `t0` to `t1`,
 and the logarithm of how far from there it is twice that: none where that is nowhere under a 32nd of the way from `x`
 to `y`, which a net halved a few times holds as it is (either way it is the same surface). Its way turns about there, however near it comes, as `sinh` goes: evenly, if the
-places are counted so. -/
-def nearMiss (w : Float → Float → Pt) (x y t0 t1 : Float) : Option Table := do
+places are counted so. `start`: a place by that, and how far from `t0` to `t1`, if one is known. -/
+def nearMiss (w : Float → Float → Pt) (x y t0 t1 : Float) (start : Option (Float × Float) := none) : Option Table := do
   let n := 32; let h := 1e-4
   let at_ := fun (i j : Nat) => (x + (y - x) * i.real / n.real, j.real / n.real)
   let (_, i, j) := (Array.range (n + 1)).foldl (init := (1e300, 0, 0)) fun l i => (Array.range (n + 1)).foldl (init := l) fun (far, a, b) j =>
@@ -496,7 +517,8 @@ def nearMiss (w : Float → Float → Pt) (x y t0 t1 : Float) : Option Table := 
       let e := d / bend; u := u - max (-0.05) (min 0.05 e)
       if e.abs < 1e-13 then break
     return some (u, (w u t).len / ((w (u + h) t - w (u - h) t).len / (2 * h)))
-  let (u, v) := at_ i j
+  let j := start.elim j fun ((_, v) : Float × Float) => (v * n.real).round.toUInt64.toNat
+  let (u, v) := (start.elim (at_ i j).1 (·.1), j.real / n.real)
   let _ ← found u v
   -- (Followed from there both ways.)
   let steps := 4 * n
@@ -508,7 +530,10 @@ def nearMiss (w : Float → Float → Pt) (x y t0 t1 : Float) : Option Table := 
       (u, _) ← found u (i / steps.real)
       l := l.set! i.round.toUInt64.toNat u
   let seeds := l
-  let near := (Array.range (steps + 1)).foldl (fun m k => min m ((found seeds[k]! (k.real / steps.real)).getD (0, 1e300)).2) 1e300
+  -- (It may leave what is between the two: what it does out there draws out nothing here.)
+  let near := (Array.range (steps + 1)).foldl (init := 1e300) fun (m : Float) (k : Nat) => match found seeds[k]! (k.real / steps.real) with
+    | some (u, e) => let out := max 0 (max (min x y - u) (u - max x y)); min m (e * e + out * out).sqrt
+    | none => m
   guard (near < (y - x).abs / 32)
   return tabled (fun v => match found seeds[(v * steps.real).round.toUInt64.toNat]! v with
     | some (u, e) => ⟨u, e.log, 0⟩
@@ -559,13 +584,19 @@ def Motion.tube (m : Motion) (f : Path) (r : Float) (times : Nat := 2) : Array W
     let a := max from_ (l[0]!.2 - 1 / 8)
     let next := if k < spots.size then (l.back!.2 + spots[k]!.2) / 2 else 1
     let b := min next (l.back!.2 + 1 / 8)
+    -- (As far to both sides of one alone, unless that is hardly any way at all.)
+    let h := min (l[0]!.2 - a) (b - l[0]!.2)
+    let (a, b) := if l.size = 1 && h > 1 / 64 then (l[0]!.2 - h, l[0]!.2 + h) else (a, b)
     if a > from_ then bands := bands.push (from_, a, #[])
     bands := bands.push (a, b, l); from_ := b
   if from_ < 1 then bands := bands.push (from_, 1, #[])
+  -- Where one that goes all round begins: as far as can be from where it comes near nothing.
+  let clear := net.map fun (l : Array Pt) => l.foldl (fun (m : Float) (p : Pt) => min m p.len) 1e300
+  let seam := at_ ((List.range n).foldl (init := 0) fun (m i : Nat) => if clear[i]! > clear[m]! then i else m)
   let mut out : Array Wall := #[]
   for (t0, t1, l) in bands do
     let parts := max 1 ((t1 - t0) * times.real).ceil.toUInt64.toNat
-    -- A place that goes along the curve all the time touches all round it: a quarter at a time, from where what is
+    -- A place that goes along the curve all the time touches all round it: half of it at a time, from where what is
     -- drawn on either side of it turns back to where that does on the other.
     let at_ := fun (l : Table) (t : Float) => (l.at_ ((t - t0) / (t1 - t0))).x
     let turns := lines.map fun x =>
@@ -574,58 +605,82 @@ def Motion.tube (m : Motion) (f : Path) (r : Float) (times : Nat := 2) : Array W
       (x, side r, side (-r))
     for (x, one, two) in turns do
       let z := (f.rate x).unit
-      for p in [0:parts] do
-        for q in [0:4] do
-          out := out.push fun s v =>
-            let t := t0 + (t1 - t0) * (p.real + v) / parts.real
-            let a := at_ one.2 t; let b := pi + at_ two.2 t
-            let (a, b) := if q < 2 then (a, b) else (b, a + 2 * pi)
-            let a := a + (b - a) * ((q % 2).real + s) / 2; let y := m.touch f x 0 t
-            (f x + (y.smul a.cos + (z.cross y).smul a.sin).smul r, t)
+      for q in [0:2] do
+        out := out.push fun s v =>
+          let t := t0 + (t1 - t0) * v
+          let a := at_ one.2 t; let b := pi + at_ two.2 t
+          let (a, b) := if q = 0 then (a, b) else (b, a + 2 * pi)
+          let a := a + (b - a) * s; let y := m.touch f x 0 t
+          (f x + (y.smul a.cos + (z.cross y).smul a.sin).smul r, t)
     for d in #[r, -r] do
       let put := fun (u t : Float) (z : Pt) => (f u + z.smul d, t)
+      let strip := fun (x y from_ to : Float) (miss : Option Table) => ((fun (s v : Float) =>
+        let t := from_ + (to - from_) * v
+        let u := match miss with
+          | none => x + (y - x) * s
+          | some l =>
+            let k := l.at_ v; let e := k.y.exp; let a := ((x - k.x) / e).asinh; let b := ((y - k.x) / e).asinh
+            if s == 0 then x else if s == 1 then y else k.x + e * (a + (b - a) * s).sinh
+        put u t (w u t).unit) : Wall)
       let mut cuts : Array (Float × Bool) := lines.map (·, true)
       for (u, t) in l do
         let h := ((l.map (·.1)).filter (· != u) ++ lines).foldl (fun h x => min h (0.4 * (round (x - u)).abs)) (1 / 8)
         cuts := cuts ++ #[(u - h, false), (u + h, false)]
         let box := #[(u - h, t0), (u + h, t0), (u + h, t1), (u - h, t1)]
+        -- What the one side of it draws goes on through the moment into what the other does: where the box goes as far to both
+        -- sides of it they are one wall.
+        let through := decide (((t1 - t) - (t - t0)).abs < 1e-12)
+        if through && d < 0 then continue
         for i in [0:4] do
           let (a, c) := box[i]!; let (b, e) := box[(i + 1) % 4]!
           out := out.push fun s v =>
+            let s := if through then 2 * s - 1 else s
             let at_ := fun (s : Float) => (u + s * (a + (b - a) * v - u), t + s * (c + (e - c) * v - t))
             let (x, y) := at_ s
-            put x y (wayFrom (fun s => let (x, y) := at_ s; w x y) s)
-      if cuts.isEmpty then cuts := #[(0, false)]
-      -- All round: no part over a quarter, none with a place where it is nothing at both its ends.
+            let z := wayFrom (fun s => let (x, y) := at_ s; w x y) s
+            put x y (if s < 0 then -z else z)
+      if cuts.isEmpty then cuts := #[(seam, false)]
+      -- All round. What is between two cuts is one wall, with its numbers drawn out about the line along which it comes the nearest
+      -- to nothing, if it does come near; or two, if it is nothing all the time at both. But where that is no one line it is taken
+      -- a quarter and a while at a time.
       let turned := (cuts.map fun (x, h) => (x - x.floor, h)).qsort (·.1 < ·.1)
       for i in [0:turned.size] do
         let (a, hard) := turned[i]!
         let (b, last) := if i + 1 < turned.size then turned[i + 1]! else let (x, h) := turned[0]!; (x + 1, h)
         let mid := (a + b) / 2
         if l.any fun (u, _) => (round (u - mid)).abs < 1e-9 then continue
-        let many := max (if hard && last then 2 else 1) ((b - a) * 4 - 1e-9).ceil.toUInt64.toNat
+        let least := if hard && last then 2 else 1
+        let many := max least ((b - a) * 4 - 1e-9).ceil.toUInt64.toNat
+        let end_ := fun (q : Nat) => a + (b - a) * q.real / many.real
+        let time := fun (p : Nat) (v : Float) => t0 + (t1 - t0) * (p.real + v) / parts.real
+        let misses : Array (Option Table) := ((Array.range (many * parts)).map fun (k : Nat) => Task.spawn fun _ =>
+          let q := k / parts
+          if (q = 0 && hard) || (q + 1 = many && last) then none else
+            nearMiss w (end_ q) (end_ (q + 1)) (time (k % parts) 0) (time (k % parts) 1)).map Task.get
+        let start : Option (Float × Float) := (Array.range misses.size).findSome? fun (k : Nat) =>
+          misses[k]!.map fun (m : Table) => ((m.at_ 0.5).x, ((k % parts).real + 0.5) / parts.real)
+        let one : Option Table := if hard || last || start.isNone then none else (nearMiss w a b t0 t1 start).filter fun (one : Table) =>
+          (Array.range misses.size).all fun (k : Nat) => match misses[k]! with
+            | none => true
+            | some m => (#[0.1, 0.5, 0.9] : Array Float).all fun (v : Float) =>
+              (round ((m.at_ v).x - (one.at_ (((k % parts).real + v) / parts.real)).x)).abs < 1e-6
+        let whole := one.isSome || misses.all (·.isNone)
+        let (many, parts) := if whole then (least, 1) else (many, parts)
         for q in [0:many] do
           let x := a + (b - a) * q.real / many.real; let y := a + (b - a) * (q.real + 1) / many.real
           -- (Counted from the end where it is nothing.)
           let (x, y) := if q + 1 = many && last && !(q = 0 && hard) then (y, x) else (x, y)
           let hard := turns.find? fun l => (round (l.1 - x)).abs < 1e-9
           for p in [0:parts] do
-            let miss := if hard.isSome then none else
-              nearMiss w x y (t0 + (t1 - t0) * p.real / parts.real) (t0 + (t1 - t0) * (p.real + 1) / parts.real)
-            out := out.push fun s v =>
-              let t := t0 + (t1 - t0) * (p.real + v) / parts.real
-              match hard with
-              | none =>
-                let u := match miss with
-                  | none => x + (y - x) * s
-                  | some l =>
-                    let k := l.at_ v; let e := k.y.exp; let a := ((x - k.x) / e).asinh; let b := ((y - k.x) / e).asinh
-                    if s == 0 then x else if s == 1 then y else k.x + e * (a + (b - a) * s).sinh
-                put u t (w u t).unit
-              | some (_, one, two) =>
+            let begin_ := t0 + (t1 - t0) * p.real / parts.real; let to := t0 + (t1 - t0) * (p.real + 1) / parts.real
+            match hard with
+            | none => out := out.push (strip x y begin_ to (if whole then one else misses[q * parts + p]!))
+            | some (_, one, two) =>
+              out := out.push fun s v =>
+                let t := begin_ + (to - begin_) * v
                 let sign : Float := if y > x then 1 else -1
-                let from_ := at_ (if sign * d > 0 then one else two).1 t
-                let u := from_ + (y - x - from_) * s
+                let edge := at_ (if sign * d > 0 then one else two).1 t
+                let u := edge + (y - x - edge) * s
                 put (x + u) t ((m.touch f x u t).smul sign)
   return out
 
@@ -712,7 +767,7 @@ def Motion.drawn (m : Motion) (body : Shape) (walls : Array Wall) (times : Nat :
       acc.push (o, z, flat (c + x.smul 0.0123) (x.smul far) ((w.cross x).smul far))
   let edges := if !all then outEdges body size else #[]
   let sheets := walls ++ (own ++ edges.map fun (e : Path) => (0, 1, fun u _ => e u)).flatMap fun ((a, b, f) : Float × Float × (Float → Float → Pt)) =>
-    (Array.range times).map fun (k : Nat) => fun u v => let t := a + (b - a) * (k.real + v) / times.real; (f u t, t)
+    (#[fun (u v : Float) => let t := a + (b - a) * v; (f u t, t)] : Array Wall)
   -- (What is in such a plane draws a part of it, which is there.)
   let sheets := sheets.filter fun f => !covers.any fun (o, z, _) =>
     #[(0.0, 0.0), (0.31, 1.0), (0.64, 0.2), (1.0, 0.7)].all fun ((u, v) : Float × Float) => (((f u v).1 - o).dot z).abs < 1e-9 * size
