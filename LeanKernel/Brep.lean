@@ -280,6 +280,63 @@ def usesNear (tab : List Surf) (rule : Rule) (on : List Nat) (p way : F3) : Res 
       let g := (outward t p).dot (way.cross b)
       sideNear s t p a * (if g < 0 then -1 else 1) < 0) uses.flatten
 
+/-! ### prototype: a number with how far off it may be -/
+
+structure Near where
+  x : Float
+  off : Float
+deriving Inhabited
+
+namespace Near
+def ulp : Float := 2.220446049250313e-16
+@[inline] def rounded (x off : Float) : Near := ⟨x, off + ulp * x.abs⟩
+instance : Arith Near where
+  add a b := rounded (a.x + b.x) (a.off + b.off)
+  sub a b := rounded (a.x - b.x) (a.off + b.off)
+  mul a b := rounded (a.x * b.x) (a.x.abs * b.off + b.x.abs * a.off + a.off * b.off)
+  of c := let x := Surd.float c; ⟨x, 4 * ulp * x.abs⟩
+def given (c : Float) : Near := ⟨c, 4 * ulp * c.abs⟩
+def sign (a : Near) : Int := if a.x > a.off then 1 else if a.x < -a.off then -1 else 0
+end Near
+
+/-- The least step, by doubling, from a number to one where the sign of `f` is told, each way, and those signs. -/
+def doubt (f : Float → Near) (t unit most : Float) : Float × Int × Float × Int :=
+  let one := fun (way : Float) =>
+    let rec go : Nat → Float → Float × Int
+      | 0, h => (h, 0)
+      | n + 1, h => let s := (f (t + way * h)).sign; if s != 0 || h > most then (h, s) else go n (2 * h)
+    go 60 (Near.ulp * (unit + t.abs))
+  let (a, x) := one (-1); let (b, y) := one 1
+  (a, x, b, y)
+
+def lineAt (p v : P3) (t : Float) : V3 Near :=
+  (V3.of p : V3 Near) + (V3.of v).smul ⟨t, 0⟩
+def roundAt (c u w : P3) (t : Float) : V3 Near :=
+  (V3.of c : V3 Near) + (V3.of u).smul (Near.rounded t.cos 0) + (V3.of w).smul (Near.rounded t.sin 0)
+
+/-- Where on a curve of closed form: its number as a float, the space a step of one goes, and the point there. -/
+def along? (g : Curve) : Option ((Curve.At → Float) × Float × (Float → V3 Near)) := match g with
+  | .line p v => some ((fun | .t t => Surd.float t | _ => 0), F3.len (P3.float v), lineAt p v)
+  | .circle c _ u w _ | .ellipse c u w =>
+    some ((fun | .turn x y => Float.atan2 (Surd.float y) (Surd.float x) | _ => 0), max (F3.len (P3.float u)) (F3.len (P3.float w)), roundAt c u w)
+  | _ => none
+
+/-- The same of three numbers. -/
+def Near.len (a : V3 Near) : Float := (a.x.x * a.x.x + a.y.x * a.y.x + a.z.x * a.z.x).sqrt
+
+/-- A place of an arc settled onto its two surfaces, how far off it may be there, and the sine between the surfaces. -/
+def placeOn (h : Arc) (a b : Held) (x : Float) : F3 × Float × Float :=
+  let (p, v) := h.at_ x
+  let q := Arc.settle a b p p (F3.unit v) (1e-5 * F3.len v)
+  let at_ := fun (q : F3) (r : Float) => (⟨⟨q.x, r⟩, ⟨q.y, r⟩, ⟨q.z, r⟩⟩ : V3 Near)
+  let n := a.grad q; let k := b.grad q
+  let sin := F3.len (n.cross k) / (F3.len n * F3.len k)
+  let off := fun (s : Held) (g : F3) => let f := s.poly (α := Near) Near.given (at_ q 0); (f.x.abs + f.off) / F3.len g
+  (q, (off a n + off b k) / sin, sin)
+
+def arcCut (h : Arc) (a b s : Held) (x : Float) : Float × Int × Float × Int :=
+  doubt (fun x => let (q, r, _) := placeOn h a b x; s.poly (α := Near) Near.given ⟨⟨q.x, r⟩, ⟨q.y, r⟩, ⟨q.z, r⟩⟩) x 1 2
+
 /-- How near two corners found in different ways are to be one. -/
 def oneCorner : Float := 1e-6
 
@@ -328,15 +385,34 @@ def edgesOf (tab : Table) (rule : Rule) (g : Curve) (more : List Surf) : Res (Li
       | _ => throw s!"{why} [{g} / {s.told}]"
   let met ← seen.mapM fun (s, l, i) => do return (i, s, ← near s l)
   let rough := (met.filterMap fun (_, _, m, rough) => if rough then m else none).flatten
+  let met0 := met
   let met := met.map fun (i, s, m, rough) => (i, s, if rough then some [] else m)
   let on := met.filterMap fun (i, _, m) => if m.isNone then some i else none
   let cuts := (met.filterMap fun (_, _, m) => m).flatten
   let cuts := cuts ++ ((← more.mapM fun (s : Surf) => g.meets s knots).filterMap id).flatten
   -- (A corner found nearly is left to one found exactly, or to one before it.)
   let same := fun (x y : Curve.At) => nearly (g.point x) (g.point y)
+  let probe : Nat := match along? g with
+    | none => 0
+    | some (num, speed, at_) => met0.foldl (init := 0) fun n (_, s, m, r) => if !r then n else ((m : Option (List Curve.At)).getD []).foldl (init := n) fun n x =>
+      let held := s.held
+      let f := fun t => held.poly (α := Near) Near.given (at_ t)
+      let (a, i, b, j) := doubt f (num x) 1 100
+      let r := speed * max a b
+      let n := dbgTrace s!"DOUBT {r.log10} signs {i} {j} of {s.kind} on {match g with | .line .. => "line" | .circle .. => "circle" | _ => "ellipse"}" fun _ => n + 1
+      let n := cuts.foldl (init := n) fun n y =>
+        let d := F3.len (P3.float (g.point x) - P3.float (g.point y))
+        if d < 1e-2 then dbgTrace s!"EXACT {s.side (g.point y) == 0} {d.log10} within {r.log10} signs {i} {j} of {s.kind}" fun _ => n + 1 else n
+      met0.foldl (init := n) fun n (_, t, m', r') => if !r' then n else ((m' : Option (List Curve.At)).getD []).foldl (init := n) fun n y =>
+        let d := F3.len (P3.float (g.point x) - P3.float (g.point y))
+        if d < 1e-2 && !(x == y) then
+          let held := t.held
+          let (a, i', b, j') := doubt (fun t => held.poly (α := Near) Near.given (at_ t)) (num y) 1 100
+          dbgTrace s!"ROUGH {d.log10} within {(speed * (max a b) + r).log10} signs {i} {j} {i'} {j'} of {s.kind} and {t.kind}" fun _ => n + 1 else n
   let rough := rough.foldl (fun acc x => if cuts.any (same x) || acc.any (same x) then acc else x :: acc) []
   let cuts := cuts ++ rough
   let loose := rough.map g.point
+  if probe > 100000000 then throw "no"
   let tips := met.filterMap fun (_, s, m) =>
     match m, s, g with
     | none, .cone c _ _, .line p v => some (Curve.At.t (v.dot (c - p) / v.dot v))
@@ -360,6 +436,26 @@ def edgesOf (tab : Table) (rule : Rule) (g : Curve) (more : List Surf) : Res (Li
     let own := [number h.a, number h.b].filterMap id
     -- (Where three share it, it is followed once.)
     if !((on.take 2).all own.contains) || on.length < 2 then return ([], [])
+    let (ha, hb) := (h.a.held, h.b.held)
+    let size := h.size.toFloat
+    let all : List (Float × Surf × Float × Float × Float × Int × Float × Int) := met0.flatMap fun (_, s, m, _) =>
+      ((m : Option (List Curve.At)).getD []).filterMap fun (at_ : Curve.At) => match at_ with
+        | .t t =>
+          let x := Surd.float t
+          let (_, r, sin) := placeOn h ha hb x
+          some (x, s, r, sin, arcCut h ha hb s.held x)
+        | _ => none
+    let kinds := s!"{h.a.kind} {h.b.kind}"
+    let probe : Nat := all.foldl (init := 0) (fun n (x, s, r, sin, a, i, b, j) =>
+      let v := F3.len (h.at_ x).2
+      let n := dbgTrace s!"ARC at {x} of {size} r {r.log10} sin {sin} param {(max a b).log10} space {(v * max a b).log10} signs {i} {j} of {s.kind} on {kinds}" fun _ => n + 1
+      all.foldl (init := n) (fun n (y, t, _, _, a', i', b', j') =>
+        let d := F3.len ((placeOn h ha hb x).1 - (placeOn h ha hb y).1)
+        let raw := F3.len ((h.at_ x).1 - (h.at_ y).1)
+        let gap := (y - x) / (b + a')
+        let more := s!"doubts {(v * b).log10} {(v * a').log10} signs {i} {j} {i'} {j'} of {s.kind} and {t.kind} at {x} {y} of {size} on {kinds}"
+        if x < y && d < 1e-2 then dbgTrace s!"TWO {d.log10} gap {gap.log10} raw {raw.log10} {more}" fun _ => n + 1 else n))
+    if probe > 10000000 then throw "no"
     let ts := cuts.filterMap fun | .t t => some (Surd.float t) | _ => none
     let ts := ((0 :: h.size.toFloat :: ts).toArray.qsort (· < ·)).toList
     -- (Cuts by several at one corner are one cut.)
