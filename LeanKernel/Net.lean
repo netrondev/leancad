@@ -383,19 +383,33 @@ structure Grid where
   square : Thunk (Array Pt)
 deriving Inhabited
 
+/-- The angle between two ways. -/
+def angleOf (a b : Pt) : Float := Float.atan2 (a.cross b).len (a.dot b)
+
 def Skin.grid (s : Skin) (fine : Float) : Grid := Id.run do
   -- As many as keep each within `fine`, or turning little.
+  -- (How much a line turns is told by places on it near enough that it turns little from one to the next: where it turns
+  -- much it is looked at by more, as it may turn back between two and be seen to turn far less than it does.)
   let count := fun (f : Float → Float → Pt) => Id.run do
     let mut most := 0.0; let mut bend := 0.0
     for j in [0:5] do
       let v := j.real / 4
-      let l := (Array.range 25).map fun i => f (i.real / 24) v
+      let mut ts := (Array.range 25).map fun i => i.real / 24
+      let mut l := ts.map (f · v)
+      for _ in [0:4] do
+        let sharp := (Array.range l.size).map fun i => i > 0 && i + 1 < l.size &&
+          angleOf (l[i + 1]! - l[i]!) (l[i]! - l[i - 1]!) > 0.25
+        if !sharp.any id then break
+        let mut ts' : Array Float := #[ts[0]!]; let mut l' := #[l[0]!]
+        for i in [1:ts.size] do
+          if sharp[i - 1]! || sharp[i]! then let t := (ts[i - 1]! + ts[i]!) / 2; ts' := ts'.push t; l' := l'.push (f t v)
+          ts' := ts'.push ts[i]!; l' := l'.push l[i]!
+        ts := ts'; l := l'
       let mut len := 0.0; let mut turn := 0.0
-      for i in [1:25] do
+      for i in [1:l.size] do
         len := len + (l[i]! - l[i - 1]!).len
-        if i > 1 then
-          let a := (l[i]! - l[i - 1]!).unit; let b := (l[i - 1]! - l[i - 2]!).unit
-          turn := turn + (a.cross b).len
+        -- (By the angle, not its sine: one that turns back where it folds turns most.)
+        if i > 1 then turn := turn + angleOf (l[i]! - l[i - 1]!) (l[i - 1]! - l[i - 2]!)
       most := max most len; bend := max bend turn
     let n := max (most / fine) (bend * 5)
     return max 4 (min 64 (n.ceil.toUInt64.toNat))
@@ -1538,6 +1552,8 @@ def Strand.cut (s : Strand) (skins : Array Skin) (grids : Array Grid) (size : Fl
   for j in passed.sheets.meeting whole.1 whole.2 do
     if s.owners.contains j then continue
     let g := grids[j]!; let k := skins[j]!
+    -- (From one step to the next the foot below it moves as little as the step is long: looked for from where it was, by each patch.)
+    let mut lastFoot : Array (Float × Float) := g.cells.map fun (c : Patch) => (c.u, c.v)
     for i in [1:s.knots.size] do
       let (lo, hi, bulge) := boxes[i]!
       if !meets lo hi g.lo g.hi then continue
@@ -1578,10 +1594,12 @@ def Strand.cut (s : Strand) (skins : Array Skin) (grids : Array Grid) (size : Fl
         let mut found := if sure then first else first.filter here
         -- (Nor where looking from its plane went off to another place: the sheet may be passed twice.)
         if found.isNone && (c.folds || first.isSome || beside) then
-          let mid := s.below a b k 0.5 c.u c.v size
+          let (u0, v0) := lastFoot[m]!
+          let mid := s.below a b k 0.5 u0 v0 size
+          if let some x := mid then lastFoot := lastFoot.set! m (x.u, x.v)
           if !mid.any fun (x : Below) => looked.any fun ((f, g) : Float × Float) => (x.u - f).abs + (x.v - g).abs < 1e-7 then
             if let some x := mid then looked := looked.push (x.u, x.v)
-            found := s.through a b k mid c.u c.v size
+            found := s.through a b k mid u0 v0 size
         if !sure && found.isNone && c.folds then found := from_ ()
         let some (x, u, v) := found.filter here | continue
         let along := (x.p - a.p).dot d / (h * h)
@@ -3425,15 +3443,16 @@ one line or circle made one: none is left that only parts what the sheets were m
 one spline together, where that takes no more to write than they do one by one, and turns over nowhere they are: past the
 line it would turn at it goes back through itself, and a place there is not one place of it. -/
 def Net.whole (n : Net) (tol : Float) : Array Whole × Array Piece × Array (Array (Nat × Bool)) := Id.run do
-  let forms := (n.faces.map fun f => Task.spawn fun _ => Id.run do
+  -- (Of a spline also how it is drawn, if it is, though it lies on a plain surface.)
+  let plains := (n.faces.map fun f => Task.spawn fun _ => Id.run do
     let s := n.skins[f.skin]!; let form := s.plainly tol
     let t := trail n.pieces (f.loops[0]!); let (u, v) := t[t.size / 3]!
     let u := max 1e-3 (min 0.999 u); let v := max 1e-3 (min 0.999 v)
     let form := form.half (s.at_ u v)
     -- (The plain ones' own way out may not be the sheet's.)
-    return (form, match form.normal (s.at_ u v) with
+    return ((form, match form.normal (s.at_ u v) with
       | some m => (m.dot (s.normal u v) > 0) == f.out
-      | none => f.out, if form matches .spline then (s.drawn tol).map (·.over n.pieces f) else none)).map Task.get
+      | none => f.out), if s.form matches .spline then (s.drawn tol).map (·.over n.pieces f) else none)).map Task.get
   -- For each edge the places it has in the loops, and in them all the one after each.
   let mut uses : Array (Nat × Nat × Bool) := #[]
   let mut next := #[]
@@ -3445,20 +3464,58 @@ def Net.whole (n : Net) (tol : Float) : Array Whole × Array Piece × Array (Arr
   let mut at_ : Array (Array Nat) := Array.replicate n.pieces.size #[]
   for i in [0:uses.size] do at_ := at_.modify (uses[i]!).2.1 (·.push i)
   -- Those that are none of the plain ones nor drawn, as one spline where they are, and the edges between them in it.
-  let (quilts, homes) := quilts n.skins (Id.run do
+  let quiltsOf := fun (free : Nat → Bool) => quilts n.skins (Id.run do
     let mut seen := Array.replicate n.skins.size false; let mut l : Array Nat := #[]
     for i in [0:n.faces.size] do
-      let j := (n.faces[i]!).skin; let (f, _, d) := forms[i]!
-      if (f matches .spline) && d.isNone && !seen[j]! && (n.skins[j]!).jets.wide.isNone then seen := seen.set! j true; l := l.push j
+      let j := (n.faces[i]!).skin
+      if free i && !seen[j]! && (n.skins[j]!).jets.wide.isNone then seen := seen.set! j true; l := l.push j
     return l) (tol * 1e-3)
-  let home := fun (i : Nat) => homes[(n.faces[i]!).skin]!
-  let joints : Array (Option (Nat × Nat)) := at_.mapIdx fun (p : Nat) (l : Array Nat) => do
+  let jointsOf := fun (homes : Array (Option Home)) => at_.mapIdx fun (p : Nat) (l : Array Nat) => do
     guard (l.size = 2)
     let i := (uses[l[0]!]!).1; let j := (uses[l[1]!]!).1
-    let a ← home i; let b ← home j
     let f := n.faces[i]!; let g := n.faces[j]!; let q := n.pieces[p]!
+    let a ← homes[f.skin]!; let b ← homes[g.skin]!
     guard ((f.out == a.turn.even) == (g.out == b.turn.even) && (q.parts f.skin g.skin a b || q.parts g.skin f.skin b a))
     return (i, j)
+  -- (Which way is out of a face at the middle of an edge of it.)
+  let way := fun (p i : Nat) => Id.run do
+    let q := n.pieces[p]!; let f := n.faces[i]!; let slot := (q.owners.findIdx? (· = f.skin)).getD 0
+    let x := (q.knots[q.knots.size / 2]!).par
+    let m := ((n.skins[f.skin]!).normal x[2 * slot]! x[2 * slot + 1]!).unit
+    return if f.out then m else -m
+  -- (Two drawn one way that meet smooth.)
+  let alike := fun (p i j : Nat) (d e : Drawn) =>
+    d.turned == e.turned && (d.z.cross e.z).len * n.size < tol && (!d.turned || ((e.o - d.o).cross d.z).len < tol) &&
+    (way p i).dot (way p j) > 0 && ((way p i).cross (way p j)).len < 1e-7
+  -- A face of a spline that lies on a plain surface is written as the spline, where it goes on smooth into one beside it that is
+  -- drawn one way with it or is of one spline with it, and is not on that surface: one face over them all is fewer than one on
+  -- each surface they go over. So are those on that surface that go on so into one that is written so.
+  let splineOf := fun (i : Nat) => (n.skins[(n.faces[i]!).skin]!).form matches .spline
+  let plainAt := fun (i : Nat) => !((plains[i]!).1.1 matches .spline) && splineOf i
+  let wide := quiltsOf fun i => splineOf i && (plains[i]!).2.isNone
+  let along := (jointsOf wide.2).filterMap id ++ (at_.mapIdx fun (p : Nat) (l : Array Nat) => do
+    guard (l.size = 2)
+    let i := (uses[l[0]!]!).1; let j := (uses[l[1]!]!).1
+    let d ← (plains[i]!).2; let e ← (plains[j]!).2
+    guard (alike p i j d e); return (i, j)).filterMap id
+  let loose := Id.run do
+    let mut loose := Array.replicate n.faces.size false
+    for _ in [0:n.faces.size] do
+      let mut more := false
+      for (i, j) in along do
+        for (a, b) in #[(i, j), (j, i)] do
+          if plainAt a && !loose[a]! && (loose[b]! || !(n.skins[(n.faces[b]!).skin]!).lies (plains[a]!).1.1 (2 * tol)) then
+            loose := loose.set! a true; more := true
+      if !more then break
+    return loose
+  let loose := dbgTrace s!"LOOSE {(Array.range n.faces.size).filter (loose[·]!) |>.map fun i => (i, (n.faces[i]!).skin, repr (plains[i]!).1.1, (plains[i]!).2.isSome)} along {along}" fun _ => loose
+  let forms := (Array.range n.faces.size).map fun (i : Nat) => let ((f, o), d) := plains[i]!
+    if loose[i]! then (Form.spline, (n.faces[i]!).out, d) else (f, o, if f matches .spline then d else none)
+  let free := fun (i : Nat) => let (f, _, d) := forms[i]!; (f matches .spline) && d.isNone
+  let (quilts, homes) := if (Array.range n.faces.size).all fun i => free i == (splineOf i && (plains[i]!).2.isNone) then wide
+    else quiltsOf free
+  let home := fun (i : Nat) => homes[(n.faces[i]!).skin]!
+  let joints := jointsOf homes
   let pairs := (at_.map fun l => Task.spawn fun _ => if l.size != 2 then none else
     let i := (uses[l[0]!]!).1; let j := (uses[l[1]!]!).1
     let (f, o, d) := forms[i]!; let (g, o', e) := forms[j]!
@@ -3467,21 +3524,13 @@ def Net.whole (n : Net) (tol : Float) : Array Whole × Array Piece × Array (Arr
     let one := match f.normal p, g.normal p with | some a, some b => (a.dot b > 0) == (o == o') | _, _ => false
     if one && (n.skins[(n.faces[j]!).skin]!).lies f (2 * tol) then some (i, j) else
     -- (Or drawn one way, and smooth where they meet.)
-    let alike := match d, e with
-      | some d, some e => d.turned == e.turned && (d.z.cross e.z).len * n.size < tol && (!d.turned || ((e.o - d.o).cross d.z).len < tol)
-      | _, _ => false
-    let way := fun (i : Nat) => Id.run do
-      let f := n.faces[i]!; let slot := (q.owners.findIdx? (· = f.skin)).getD 0
-      let x := (q.knots[q.knots.size / 2]!).par
-      let m := ((n.skins[f.skin]!).normal x[2 * slot]! x[2 * slot + 1]!).unit
-      return if f.out then m else -m
-    if alike && (way i).dot (way j) > 0 && ((way i).cross (way j)).len < 1e-7 then some (i, j) else none).filterMap Task.get ++ joints.filterMap id
+    let p := (uses[l[0]!]!).2.1
+    if (match d, e with | some d, some e => alike p i j d e | _, _ => false) then some (i, j) else none).filterMap Task.get ++ joints.filterMap id
   let members := fun (group : Array Nat) => (Array.range n.faces.size).groupByKey (group[·]!)
   let row := fun (l : Array Nat) => Drawn.row (l.filterMap fun i => (forms[i]!).2.2) tol
   let group := groups n.faces.size pairs
   -- (Those that make no row stay as they are.)
   let each := members group
-  let free := fun (i : Nat) => let (f, _, d) := forms[i]!; (f matches .spline) && d.isNone
   -- What those of each group on one quilt are as one spline: as much of it as they are on, if that turns over nowhere, and by no
   -- more points than they take one by one and the edges between them, each no fewer than the spline has across it.
   let close := tol * 1e-3
@@ -3516,6 +3565,7 @@ def Net.whole (n : Net) (tol : Float) : Array Whole × Array Piece × Array (Arr
     group[i]! == i && (if free i then (each.getD i #[]).size > 1 && knits[i]!.isNone
       else (forms[i]!).2.2.isSome && (row (each.getD i #[])).isNone)).map Task.get
   let group := if bad.any id then groups n.faces.size (pairs.filter fun (i, _) => !bad[group[i]!]!) else group
+  let group := dbgTrace s!"GROUPS {(members group).toArray.filter (·.2.size > 1) |>.map fun (k, l) => (k, l, free k, knits[k]!.isSome, (home k).map (fun (h : Home) => h.quilt))}" fun _ => group
   let each := members group
   let of := fun (i : Nat) => group[(uses[i]!).1]!
   -- (One drawn all round along a way by what is no ellipse has an end where its lines begin: the edge there stays, gone along
