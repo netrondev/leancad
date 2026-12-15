@@ -198,16 +198,23 @@ structure Corner where
   /-- Where it starts and where it stops, if it does. -/
   ends : Option (Stop × Stop)
 
+/-- The place of an edge that tells it: its middle, or near that. -/
+def _root_.LeanKernel.Edge.middle (e : Edge) : Curve.At :=
+  match e.curve, e.ends with
+  | .line .., some (.t x, .t y) => .t ((x + y) * Surd.ofRat (1 / 2))
+  | .line .., _ => .t 0
+  | _, some (.turn x y, .turn x' y') => ((LeanKernel.between (x, y) (x', y')).map fun ((c, s) : Surd × Surd) => Curve.At.turn c s).getD (.turn x y)
+  | _, some (x, _) => x
+  | _, none => .turn 1 0
+
+/-- The point of an edge that `pick` is asked of. -/
+def _root_.LeanKernel.Edge.mark (e : Edge) : P3 := e.curve.point e.middle
+
 /-- The sections of the edges `pick` takes (told by a point of it and its two faces), the face
 `first` holds put first. -/
 def corners' (b : Brep) (pick : P3 → Bool) (first : Surf → Bool) : Res (List Corner) := do
   let l ← b.edges.filterMapM fun e => do
-    let at_ : Curve.At := match e.curve, e.ends with
-      | .line .., some (.t x, .t y) => .t ((x + y) * Surd.ofRat (1 / 2))
-      | .line .., _ => .t 0
-      | _, some (.turn x y, .turn x' y') => ((LeanKernel.between (x, y) (x', y')).map fun ((c, s) : Surd × Surd) => Curve.At.turn c s).getD (.turn x y)
-      | _, some (x, _) => x
-      | _, none => .turn 1 0
+    let at_ := e.middle
     let p := e.curve.point at_
     if !pick p then return none
     let by_ ← e.uses.mapM (beside b e p (e.curve.way at_))
@@ -360,6 +367,15 @@ def Corner.apply (c : Corner) (solid : Solid) (a b : P2) (keep : Option Surf) : 
 def bevelled (s : Solid) (pick : P3 → Bool) (first : Surf → Bool) (b : Bevel) : Res Solid := do
   (← corners' (← Brep.make s) pick first).foldlM (init := s) fun s c => do
     let (x, y) ← b.ends c.axis.isSome c.at_ c.first c.second
+    c.apply s x y none
+
+/-- Edges bevelled each its own way, all from the one boundary: `bevels` holds each way and the
+edges it takes. -/
+def bevelledEach (s : Solid) (bevels : List (Bevel × (P3 → Bool))) (first : Surf → Bool) : Res Solid := do
+  let b ← Brep.make s
+  let l ← bevels.mapM fun (bv, pick) => do return (← corners' b pick first).map (bv, ·)
+  l.flatten.foldlM (init := s) fun s (bv, c) => do
+    let (x, y) ← bv.ends c.axis.isSome c.at_ c.first c.second
     c.apply s x y none
 
 /-- What a ball of radius `r` leaves beyond it, or fills, in a corner of three flat faces whose edges it has come

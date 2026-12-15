@@ -15,3 +15,4 @@ import LeanKernel.Plainer
 import LeanKernel.Bodies
 import LeanKernel.Pipe
 import LeanKernel.Cast
+import LeanKernel.Api
