@@ -570,20 +570,22 @@ def Form.under (f : Form) (p : Pt) : Option Pt := do
 much more as it bends, so that one further off than it bends round is found as well. -/
 def Skin.under (s : Skin) (p : Pt) (u v : Float) : Float × Float := Id.run do
   if let some q := s.form.under p then return s.foot q u v
-  let mut u := u; let mut v := v; let mut was := 1e300; let mut bent : Pt × Pt := default
+  let mut u := u; let mut v := v; let mut was := 1e300; let mut bent : Pt × Pt := default; let mut bends := false
   for _ in [0:20] do
     let j := s.jet u v; let n := (s.normal u v j).unit; let far := (p - j.p).dot n
-    -- (How it bends is only told where steps do not close in without, and is about the same from one to the next.)
+    -- (How it bends is told where whole steps do not close in fast without, and is about the same from one to the next.)
     let h := 1e-4; let n' := fun (u v : Float) => (s.normal u v).unit
-    if was < 0 then bent := ((n' (u + h) v - n' (u - h) v).smul (0.5 / h), (n' u (v + h) - n' u (v - h)).smul (0.5 / h))
+    if bends then bent := ((n' (u + h) v - n' (u - h) v).smul (0.5 / h), (n' u (v + h) - n' u (v - h)).smul (0.5 / h)); bends := false
     let (a, b) := ({ j with u := j.u + bent.1.smul far, v := j.v + bent.2.smul far } : Jet).step (p - j.p - n.smul far)
     if !(a.abs + b.abs < 1e3) then break
-    let k := min 1 (0.1 / (max a.abs b.abs + 1e-300))
+    let k := min 1 (0.5 / (max a.abs b.abs + 1e-300))
     let x := max 0 (min 1 (u + k * a)); let y := max 0 (min 1 (v + k * b))
     let much := (x - u).abs + (y - v).abs
     u := x; v := y
-    if much < 1e-11 then return (u, v)
-    was := if much > 0.03 * was.abs then -much else much
+    -- (As near as it comes, also where the numbers hold no more, or a border it would go on past holds it.)
+    if much < 1e-11 || (much < 1e-9 && much ≥ 0.5 * was) then return (u, v)
+    bends := k == 1 && much > 0.03 * was
+    was := much
   return s.foot p u v
 
 /-- Whether a number of a sheet is one of its borders', or next to it. -/
