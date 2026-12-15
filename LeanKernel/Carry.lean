@@ -83,9 +83,26 @@ def onto0 (g : Pt → Float) (p d : Pt) : Pt := Id.run do
     if e.abs < 1e-12 then break
   return p + d.smul x
 
+/-- The same along the third number alone, by what the function is along it from the first two. -/
+def onto0t (f : Float → Float) (p : Pt) : Pt := Id.run do
+  let mut x := 0.0
+  let h := 1e-5
+  for _ in [0:12] do
+    let y := f (p.z + x)
+    let r := (f (p.z + x + h) - f (p.z + x - h)) / (2 * h)
+    let e := y / r
+    if !e.isFinite then return p
+    x := x - max (-0.1) (min 0.1 e)
+    if e.abs < 1e-12 then break
+  return { p with z := p.z + x }
+
 /-- The parts of the surface in the unit cube where a function is zero, by a net of so many boxes
-each way: each a place in the cube by two numbers, its four borders shared with those beside it. -/
-def level3 (g : Pt → Float) (n0 n1 n2 : Nat) : Array (Float → Float → Pt) := Id.run do
+each way: each a place in the cube by two numbers, its four borders shared with those beside it. (`along` is the same
+function by the first two numbers and then the third, which may be quicker along that: a place is put on the surface along
+the third alone where the way to it is near that, as it is but where the surface turns back along it.) -/
+def level3 (g : Pt → Float) (n0 n1 n2 : Nat) (along : Float → Float → Float → Float := fun u v t => g ⟨u, v, t⟩) :
+    Array (Float → Float → Pt) := Id.run do
+  let onto := fun (p d : Pt) => if d.z.abs > 0.9 then onto0t (along p.x p.y) p else onto0 g p d
   let ns := #[n0, n1, n2]
   let place := ns.mapIdx fun d n => (Array.range (n + 1)).map fun i =>
     if i = 0 then 0.0 else if i ≥ n then 1.0 else (i.real + 0.1237 * (1 + (i.real * 1.7 + d.real).sin)) / n.real
@@ -167,7 +184,7 @@ def level3 (g : Pt → Float) (n0 n1 n2 : Nat) : Array (Float → Float → Pt) 
         if p.get i == q.get i && (p.get i == 0 || p.get i == 1) then d := Pt.set d i 0
       return d.unit
     fun (t : Float) => let t := if flip then 1 - t else t
-      if t ≤ 0 then p else if t ≥ 1 then q else onto0 g (p.mix q t) d
+      if t ≤ 0 then p else if t ≥ 1 then q else onto (p.mix q t) d
   let mut out := #[]
   for d in [0:3] do
     let x := (d + 1) % 3; let y := (d + 2) % 3
@@ -184,7 +201,7 @@ def level3 (g : Pt → Float) (n0 n1 n2 : Nat) : Array (Float → Float → Pt) 
       let n := (grad ((c[0]! + c[1]! + c[2]! + c[3]!).smul 0.25)).unit
       out := out.push fun (u v : Float) =>
         let p := (s0 u).mix (s2 u) v + (s3 v).mix (s1 v) u - ((c[0]!).mix c[1]! u).mix ((c[3]!).mix c[2]! u) v
-        onto0 g p n
+        onto p n
   return out
 
 /-! ### A sheet that is slow to work out, as one that is not -/
@@ -395,13 +412,41 @@ partial def Far.side (f : Far) (side : Pt → Float) (c : Pt) (h : Float) (p : P
     (kids[i]!).get.side side (Far.toward c (h / 2) i) (h / 2) p
 
 /-- The same body, told by how far a place is from its sheets and not only on which side: as far as that is or less, and just
-so far next to them. A body told by its sides alone (as `closed` is) is to be this before it is carried along: how far a
+so far next to them; and its sheets only as far as its faces are on them, a little more, and none that no face is on, which
+are still all it needs. A body told by its sides alone (as `closed` is) is to be this before it is carried along: how far a
 place is off it then tells when it comes there, and that may be for a moment. (Away from its sheets that is told by boxes,
 as `Far`, which is quick; outside all of them, if the body is, by how far a place is from them.) -/
 def Shape.measured (s : Shape) : Shape :=
   let rough := (s.skins.map fun (k : Skin) => Task.spawn fun _ => let g := k.grid 1e300; (g.lo, g.hi)).map Task.get
   let size := (rough.foldl (fun (m : Pt) (b : Pt × Pt) => upper m b.2) rough[0]!.2 - rough.foldl (fun (m : Pt) (b : Pt × Pt) => lower m b.1) rough[0]!.1).len
-  let cells : Array (Skin × Patch) := (s.skins.map fun (k : Skin) => Task.spawn fun _ =>
+  -- (Of each sheet the parts its faces are on, by the numbers their borders take up there; all of it, if it has a face with
+  -- no border, or if its faces are not found. And a part a face is found on at its middle all the same.)
+  let onFaces : Array (Option (Array (Float × Float × Float × Float))) := match s.net with
+    | .ok n => if n.skins.size != s.skins.size then s.skins.map fun _ => none else
+      (n.faces.groupByKey (·.skin)).fold (init := s.skins.map fun _ => some #[]) fun acc j fs =>
+        acc.modify j fun had => do
+          let had ← had
+          let boxes ← fs.mapM fun (f : Face) => do
+            let l := f.loops.flatMap (trail n.pieces)
+            if l.isEmpty then none
+            return l.foldl (fun (a, b, c, d) (u, v) => (min a u, max b u, min c v, max d v)) (1e300, -1e300, 1e300, -1e300)
+          return had ++ boxes
+    | .error _ => s.skins.map fun _ => none
+  -- (Each sheet then as much of it as that takes up, a part of it more each way; none, if no face is on it.)
+  let kept : Array (Option Skin) := (s.skins.zip onFaces).map (fun ((k, on) : Skin × Option (Array (Float × Float × Float × Float))) =>
+    Task.spawn fun _ => match on with
+      | none => some k
+      | some l =>
+        let g := k.grid (size / 32)
+        let l := l ++ (g.cells.filter fun (c : Patch) => (lookAt k s.side c.u c.v (size * 1e-6)).isSome).map fun (c : Patch) => (c.u, c.u, c.v, c.v)
+        if l.isEmpty then none else
+          let (a, b, e, f) := l.foldl (fun (a, b, e, f) (a', b', e', f') => (min a a', max b b', min e e', max f f')) (1e300, -1e300, 1e300, -1e300)
+          let a := max 0 (a - 1 / g.nu.real); let b := min 1 (b + 1 / g.nu.real)
+          let e := max 0 (e - 1 / g.nv.real); let f := min 1 (f + 1 / g.nv.real)
+          if a == 0 && b == 1 && e == 0 && f == 1 then some k else some ⟨fun u v => k.at_ (a + (b - a) * u) (e + (f - e) * v), k.form⟩)
+    |>.map Task.get
+  let skins := kept.filterMap id
+  let cells : Array (Skin × Patch) := (skins.map fun (k : Skin) => Task.spawn fun _ =>
     (k.grid (size / 32)).cells.map fun (c : Patch) => (k, c)).flatMap Task.get
   let tree := Boxes.of (cells.map fun ((_, c) : Skin × Patch) => (c.lo, c.hi))
   let exact := fun p =>
@@ -417,7 +462,7 @@ def Shape.measured (s : Shape) : Shape :=
   let c := lo.mix hi 0.5; let h := 1.01 * max (hi.x - lo.x) (max (hi.y - lo.y) (hi.z - lo.z)) / 2
   let root := Far.make exact (size / 512) c h
   let shut := (Array.range 8).all fun i => s.side (Far.toward c h i) > 0
-  ⟨s.skins, fun p =>
+  ⟨skins, fun p =>
     let off := offBox (c - ⟨h, h, h⟩) (c + ⟨h, h, h⟩) p
     if off > 0 then (if shut then off else exact p) else root.side exact c h p, s.plain⟩
 
@@ -473,7 +518,14 @@ def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3)
         #[flat (o + x.smul 0.0123) (x.smul far) ((z.cross x).smul far)]
       | _ => #[]
     else
-      (((match branches g with | some l => l | none => level3 g net net times) : Array (Float → Float → Pt)).map fun (f : Float → Float → Pt) => Task.spawn fun _ =>
+      -- (Under a twist that is `w·n + ω·(q × n)`: at a place of the face, two ways and then the time alone.)
+      let along := match twist with
+        | some f => fun (u v : Float) =>
+          let q := s.at_ u v; let n := match s.form with | .plane _ z => z | _ => (s.normal u v).unit
+          let a := n.smul (1 / rate); let b := (q.cross n).smul (1 / rate)
+          fun (t : Float) => let (w, o) := f t; w.dot a + o.dot b
+        | none => fun u v t => g ⟨u, v, t⟩
+      (((match branches g along with | some l => l | none => level3 g net net times along) : Array (Float → Float → Pt)).map fun (f : Float → Float → Pt) => Task.spawn fun _ =>
         netted (fun u v => let p := f u v; m.move p.z (s.at_ p.x p.y)) (size * tol)).flatMap Task.get
   -- (And those where its sheets run through each other, which no two have as a border.)
   let known := outEdges body size

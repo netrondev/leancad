@@ -33,14 +33,15 @@ def tableAt (n : Nat) (l : Array Float) (a b : Float) : Float :=
 
 /-- The branch through a zero at one place of such a net, at all its places: each from those before it going on evenly.
 (Past 0 and 1 as well: the function is to be told there.) -/
-def branchFrom (g : Pt → Float) (n k : Nat) (x : Float) : Option (Array Float) := do
+def branchFrom (g : Pt → Float) (n k : Nat) (x : Float) (along : Float → Float → Float → Float := fun u v t => g ⟨u, v, t⟩) :
+    Option (Array Float) := do
   let w := n + 1
   let walk : Array Float → (Nat → Nat) → Nat → Option (Array Float) := fun l at_ many =>
     (Array.range many).foldlM (init := l) fun (l : Array Float) (r : Nat) =>
       let a := l[at_ r]!
       let x := if r = 0 then a else 2 * a - l[at_ (r - 1)]!
       let q := at_ (r + 1)
-      match zeroFrom (fun (c : Float) => g ⟨(q / w).real / n.real, (q % w).real / n.real, c⟩) x with
+      match zeroFrom (along ((q / w).real / n.real) ((q % w).real / n.real)) x with
       | some y => if (y - x).abs < 0.3 then some (l.set! q y) else none
       | none => none
   let i := k / w; let j := k % w
@@ -53,7 +54,8 @@ def branchFrom (g : Pt → Float) (n k : Nat) (x : Float) : Option (Array Float)
 
 /-- The parts of a branch that are within the cube. Where it leaves that, it is to go one way all along one of the two
 numbers: then for each of the other it is within from one place to another, and parted where what those are changes. -/
-def branchParts (g : Pt → Float) (n : Nat) (l : Array Float) : Option (Array (Float → Float → Pt)) := Id.run do
+def branchParts (g : Pt → Float) (n : Nat) (l : Array Float) (along : Float → Float → Float → Float := fun u v t => g ⟨u, v, t⟩) :
+    Option (Array (Float → Float → Pt)) := Id.run do
   let w := n + 1
   let whole := l.all fun (x : Float) => x ≥ 0 && x ≤ 1
   let flipped : Array Float := (Array.range (w * w)).map fun (k : Nat) => l[k % w * w + k / w]!
@@ -65,7 +67,7 @@ def branchParts (g : Pt → Float) (n : Nat) (l : Array Float) : Option (Array (
   -- By the number `a` of its sides, and `b` along which it leaves.
   let l := if swap then flipped else l
   let put := fun (a b c : Float) => if swap then (⟨b, a, c⟩ : Pt) else ⟨a, b, c⟩
-  let tell := fun (a b : Float) => let x := tableAt n l a b; (zeroFrom (fun (c : Float) => g (put a b c)) x).getD x
+  let tell := fun (a b : Float) => let x := tableAt n l a b; (zeroFrom (if swap then along b a else along a b) x).getD x
   if whole then return some #[fun (u v : Float) => put u v (tell u v)]
   -- Where along `b` it comes to an end of the number it is told by.
   let leaves := fun (a t : Float) =>
@@ -103,12 +105,14 @@ def branchParts (g : Pt → Float) (n : Nat) (l : Array Float) : Option (Array (
   return some out
 
 /-- The surface in the unit cube where a function is zero by its branches along the third number, if it is nothing else:
-none if one can not be followed, or a zero at the net's places is left that is on none. -/
-def branches (g : Pt → Float) : Option (Array (Float → Float → Pt)) := do
+none if one can not be followed, or a zero at the net's places is left that is on none. (`along` is the same function, by the
+first two numbers and then the third: it may work out once what the first two tell.) -/
+def branches (g : Pt → Float) (along : Float → Float → Float → Float := fun u v t => g ⟨u, v, t⟩) :
+    Option (Array (Float → Float → Pt)) := do
   let n := 16; let m := 32
   let w := n + 1
   let mut left : Array (Array Float) ← (Array.range (w * w)).mapM fun (k : Nat) =>
-    let f := fun (c : Float) => g ⟨(k / w).real / n.real, (k % w).real / n.real, c⟩
+    let f := along ((k / w).real / n.real) ((k % w).real / n.real)
     let up := (Array.range (m + 1)).map fun (i : Nat) => (f (i.real / m.real) ≥ 0 : Bool)
     ((Array.range m).filter fun (i : Nat) => up[i]! != up[i + 1]!).mapM fun (i : Nat) =>
       let x := (i.real + 0.5) / m.real
@@ -118,14 +122,14 @@ def branches (g : Pt → Float) : Option (Array (Float → Float → Pt)) := do
   let mut out : Array (Float → Float → Pt) := #[]
   for _ in [0:32] do
     let some k := (Array.range left.size).find? fun (k : Nat) => !left[k]!.isEmpty | break
-    let l ← branchFrom g n k left[k]![0]!
+    let l ← branchFrom g n k left[k]![0]! along
     for q in [0:l.size] do
       let x := l[q]!
       let rest := left[q]!.filter fun (y : Float) => (x - y).abs > 1e-6
       -- (One that is within is one of those found, and no other's.)
       if x > 1e-6 && x < 1 - 1e-6 && rest.size = left[q]!.size then none
       left := left.set! q rest
-    out := out ++ (← branchParts g n l)
+    out := out ++ (← branchParts g n l along)
   if out.isEmpty || left.any (fun (l : Array Float) => !l.isEmpty) then none
   return out
 

@@ -124,4 +124,10 @@ theorem skew_mulVec {A : Matrix (Fin 3) (Fin 3) ℝ} (hA : Aᵀ = -A) (p : Fin 3
   ext i; fin_cases i <;>
     simp [Matrix.mulVec, dotProduct, Fin.sum_univ_three, cross_apply, d, e 0 1, e 0 2, e 1 2] <;> ring
 
+/-- And then how fast a place `q` of a face goes across it, `⟪w + ω × q, n⟫`, is `⟪w, n⟫ + ⟪ω, q × n⟫`: by the face's place
+alone, `n` and `q × n`, and the time's `w` and `ω` alone, so that along the time at one place it is six numbers more. -/
+theorem across_twist (w ω q n : Fin 3 → ℝ) :
+    (w + crossProduct ω q) ⬝ᵥ n = w ⬝ᵥ n + ω ⬝ᵥ crossProduct q n := by
+  simp [add_dotProduct, cross_apply, dotProduct, Fin.sum_univ_three]; ring
+
 end Sweep
