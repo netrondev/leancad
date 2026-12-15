@@ -172,94 +172,74 @@ def level3 (g : Pt → Float) (n0 n1 n2 : Nat) : Array (Float → Float → Pt) 
 
 /-! ### A sheet that is slow to work out, as one that is not -/
 
-/-- Places of a sheet at the squares of a net that is finer to its borders, so many each way. -/
+/-- A sheet through places at the squares of a net that is finer to its borders, so many each way: `(1 - cos (π i / n)) / 2`. Through
+those there is one polynomial of the degree of the net each way, and it is kept as its parts by Chebyshev's polynomials, of `2u - 1`
+and `2v - 1`, three numbers to each, by `v` within `u`: the first of each way counted half. So are its rates along `u` and `v`. -/
 structure Net2 where
   n : Nat
   m : Nat
-  us : FloatArray
-  vs : FloatArray
   /-- one of them, or some place among them -/
   mid : Pt
-  /-- three numbers to each place, from that, along `v` first: how fast it goes is then known as well as the sheet is small -/
-  pts : FloatArray
+  c : FloatArray
+  cu : FloatArray
+  cv : FloatArray
+  /-- the same of its four borders by their own places alone, where `v` is 0 or 1 and `u` is 0 or 1: so that two that have one
+  border have it the same to the last digit -/
+  rims : Array FloatArray
 
 /-- A number of some, or nothing past them. -/
 @[inline] def look (l : FloatArray) (i : USize) : Float :=
   if h : i < l.usize then l.uget i (Nat.lt_of_lt_of_le (USize.lt_iff_toNat_lt.mp h) (Nat.mod_le ..)) else 0
 
-/-- How far on from a place `t` is: at it, next to nothing, so that all the weight is its. -/
-@[inline] def past (xs : FloatArray) (t : Float) (i : USize) : Float := let e := t - look xs i; if e == 0 then 1e-100 else e
-/-- The weight of a place at `t`, the first and the last each half of one. -/
-@[inline] def share (xs : FloatArray) (t sign : Float) (i : USize) : Float :=
-  sign * (if i == 0 || i + 1 == xs.usize then 0.5 else 1.0) / past xs t i
+/-- What some parts by Chebyshev's polynomials come to, the first counted half, by Clenshaw's way: from the last part back, `b ← c +
+2 x b - b''`, and then half of `b - b''`. Over a net, a row of `w` along `v` (by `y`) at a time, and what each row comes to along `u`
+(by `x`). (Written as one function that calls itself, so that what it carries stays numbers.) -/
+def clenshaw (c : FloatArray) (w : USize) (x y : Float) : Nat → USize → USize →
+    (a b c' : Float) → (a' b' c'' : Float) → (p q r : Float) → (p' q' r' : Float) → Pt
+  | 0, _, _, _, _, _, _, _, _, p, q, r, _, _, _ => ⟨p, q, r⟩
+  | left + 1, i, l, a, b, e, a', b', e', p, q, r, p', q', r' =>
+    let a0 := look c (3 * i) + 2 * y * a - a'; let b0 := look c (3 * i + 1) + 2 * y * b - b'
+    let e0 := look c (3 * i + 2) + 2 * y * e - e'
+    if l + 1 < w then clenshaw c w x y left (i - 1) (l + 1) a0 b0 e0 a b e p q r p' q' r' else
+      -- (The row's end: what it comes to goes into those along `u`.)
+      let f := (a0 - a') / 2; let g := (b0 - b') / 2; let h := (e0 - e') / 2
+      let p0 := f + 2 * x * p - p'; let q0 := g + 2 * x * q - q'; let r0 := h + 2 * x * r - r'
+      if left = 0 then ⟨(p0 - p') / 2, (q0 - q') / 2, (r0 - r') / 2⟩ else
+        clenshaw c w x y left (i - 1) 0 0 0 0 0 0 0 p0 q0 r0 p q r
 
-/-- What the weights come to together, and each over how far it is; and the nearest place. (Written as functions that call
-themselves, here and below, for what a loop carries along is put in memory at each step.) -/
-def Net2.all (xs : FloatArray) (t : Float) : Nat → USize → Float → Float → Float → Float → USize → Float × Float × USize
-  | 0, _, _, x, y, _, k => (x, y, k)
-  | left + 1, i, s, x, y, e, k =>
-    let w := share xs t s i; let d := past xs t i
-    if d.abs < e then all xs t left (i + 1) (-s) (x + w) (y + w / d) d.abs i else all xs t left (i + 1) (-s) (x + w) (y + w / d) e k
-
-/-- The part each place has in one between, and after it how fast that grows: of `c = w / Σ w`, `w` one over how far it is, that is
-`c (Σ c / e - 1 / e)`. The nearest one's is what the others' take, as all together are ever one. -/
-def Net2.shares (xs : FloatArray) (t m n : Float) (near : USize) : Nat → USize → Float → Float → FloatArray → FloatArray
-  | 0, _, _, sum, l => l.set! (2 * near.toNat + 1) (-sum)
-  | left + 1, i, s, sum, l =>
-    let c := share xs t s i * m; let d := if i == near then 0 else c * (n - 1 / past xs t i)
-    shares xs t m n near left (i + 1) (-s) (sum + d) ((l.push c).push d)
-def Net2.parts (xs : FloatArray) (t : Float) : FloatArray :=
-  let (x, y, k) := all xs t xs.size 0 1 0 0 1e300 0
-  shares xs t (1 / x) (y / x) k xs.size 0 1 0 (.emptyWithCapacity (2 * xs.size))
-
-/-- The places with their parts, row after row: `i` and `j` where the next one's are and `k` its first number; of the row so far,
-what it comes to and how fast that grows along it; and the same of all before, and how fast that grows across. -/
-def Net2.sum (a b pts : FloatArray) : Nat → USize → USize → USize → (x y z x' y' z' : Float) → (p q r s t w l m n : Float) → Jet
-  | 0, _, _, _, _, _, _, _, _, _, p, q, r, s, t, w, l, m, n => ⟨⟨p, q, r⟩, ⟨s, t, w⟩, ⟨l, m, n⟩⟩
-  | left + 1, i, j, k, x, y, z, x', y', z', p, q, r, s, t, w, l, m, n =>
-    let c := look b j; let c' := look b (j + 1)
-    let f := look pts k; let g := look pts (k + 1); let h := look pts (k + 2)
-    let x := x + c * f; let y := y + c * g; let z := z + c * h
-    let x' := x' + c' * f; let y' := y' + c' * g; let z' := z' + c' * h
-    if j + 2 < b.usize then sum a b pts left i (j + 2) (k + 3) x y z x' y' z' p q r s t w l m n else
-      let e := look a i; let e' := look a (i + 1)
-      sum a b pts left (i + 2) 0 (k + 3) 0 0 0 0 0 0 (p + e * x) (q + e * y) (r + e * z)
-        (s + e' * x) (t + e' * y) (w + e' * z) (l + e * x') (m + e * y') (n + e * z')
-
-def Net2.jet (g : Net2) (u v : Float) : Jet :=
-  let j := sum (parts g.us u) (parts g.vs v) g.pts ((g.n + 1) * (g.m + 1)) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-  { j with p := g.mid + j.p }
-
-/-- Which of some places `t` is at, or their number. -/
-def Net2.node (xs : FloatArray) (t : Float) : Nat → USize → USize
-  | 0, i => i
-  | left + 1, i => if look xs i == t then i else node xs t left (i + 1)
-/-- The part each place has in one between, and the first there is one of: at a place itself that alone has any. -/
-def Net2.weights (xs : FloatArray) (t : Float) : FloatArray × USize :=
-  let k := node xs t xs.size 0
-  if k < xs.usize then (⟨#[1]⟩, k) else
-    let rec go : Nat → USize → Float → Float → FloatArray → FloatArray × Float
-      | 0, _, _, sum, l => (l, sum)
-      | left + 1, i, s, sum, l => let w := share xs t s i; go left (i + 1) (-s) (sum + w) (l.push w)
-    let (l, sum) := go xs.size 0 1 0 (.emptyWithCapacity xs.size)
-    (scale (1 / sum) xs.size 0 l, 0)
-where scale (m : Float) : Nat → Nat → FloatArray → FloatArray
-  | 0, _, l => l
-  | left + 1, i, l => scale m left (i + 1) (l.set! i (l.get! i * m))
-/-- What the places come to by their parts, row after row: `k` the first number of the next, `past` how many are left out between two
-rows. -/
-def Net2.place (a b pts : FloatArray) (past : USize) : Nat → USize → USize → USize → (x y z p q r : Float) → Pt
-  | 0, _, _, _, _, _, _, p, q, r => ⟨p, q, r⟩
-  | left + 1, i, j, k, x, y, z, p, q, r =>
-    let c := look b j
-    let x := x + c * look pts k; let y := y + c * look pts (k + 1); let z := z + c * look pts (k + 2)
-    if j + 1 < b.usize then place a b pts past left i (j + 1) (k + 3) x y z p q r else
-      let e := look a i
-      place a b pts past left (i + 1) 0 (k + 3 + past) 0 0 0 (p + e * x) (q + e * y) (r + e * z)
+@[inline] def Net2.sum (g : Net2) (c : FloatArray) (u v : Float) : Pt :=
+  let all := (g.n + 1) * (g.m + 1)
+  clenshaw c (g.m + 1).toUSize (2 * u - 1) (2 * v - 1) all (all - 1).toUSize 0 0 0 0 0 0 0 0 0 0 0 0 0
+/-- Along a border, by its own parts: as one row of one. -/
+@[inline] def rimAt (c : FloatArray) (t : Float) : Pt :=
+  let n := c.size / 3
+  clenshaw c n.toUSize 0 (2 * t - 1) n (n - 1).toUSize 0 0 0 0 0 0 0 0 0 0 0 0 0 |>.smul 2
 def Net2.at_ (g : Net2) (u v : Float) : Pt :=
-  let (a, i) := weights g.us u; let (b, j) := weights g.vs v; let wide := g.vs.usize
-  g.mid + place a b g.pts (3 * (wide - b.usize)) (a.size * b.size) 0 0 (3 * (i * wide + j)) 0 0 0 0 0 0
+  g.mid + if v == 0 then rimAt g.rims[0]! u else if v == 1 then rimAt g.rims[1]! u else if u == 0 then rimAt g.rims[2]! v
+    else if u == 1 then rimAt g.rims[3]! v else g.sum g.c u v
+def Net2.jet (g : Net2) (u v : Float) : Jet := ⟨g.at_ u v, g.sum g.cu u v, g.sum g.cv u v⟩
 def Net2.skin (g : Net2) : Skin := { at_ := g.at_, jets := { told := some g.jet } }
+
+/-- The parts by Chebyshev's polynomials, the first counted half, of what goes through some places at `(1 - cos (π i / n)) / 2`: three
+numbers to each place, `step` apart, from `first`; and how many. -/
+def chebyshev (l : FloatArray) (first step n : Nat) : Array Pt :=
+  let at_ := fun (i : Nat) => (⟨l.get! (first + i * step), l.get! (first + i * step + 1), l.get! (first + i * step + 2)⟩ : Pt)
+  if n = 0 then #[(at_ 0).smul 2] else
+    (Array.range (n + 1)).map fun (k : Nat) =>
+      let sum := (Array.range (n + 1)).foldl (init := (⟨0, 0, 0⟩ : Pt)) fun (s : Pt) (i : Nat) =>
+        -- (At `2u - 1 = -cos (π i / n)` the `k`th is `(-1)^k cos (π k i / n)`; the first and last place count half.)
+        let t := (if k % 2 = 0 then 1.0 else -1.0) * (pi * (k * i % (2 * n)).real / n.real).cos
+        s + (at_ i).smul (if i = 0 || i = n then t / 2 else t)
+      sum.smul ((if k = n then 1 else 2) / n.real)
+
+/-- Those of how fast the same goes, by `2u - 1`: from the last back, each of the one before is the one after it and `2k` of its own. -/
+def chebyshevRate (c : Array Pt) : Array Pt := Id.run do
+  let n := c.size - 1
+  let mut d : Array Pt := Array.replicate (n + 2) ⟨0, 0, 0⟩
+  for j in [0:n] do
+    let k := n - j
+    d := d.set! (k - 1) (d[k + 1]! + c[k]!.smul (2 * k.real))
+  return d.extract 0 (n + 1)
 
 def netPlaces (n : Nat) : FloatArray :=
   ⟨(Array.range (n + 1)).map fun i => if i = 0 then 0 else if i = n then 1 else (1 - (pi * i.real / n.real).cos) / 2⟩
@@ -270,7 +250,19 @@ def net2 (f : Float → Float → Pt) (n m : Nat) : Net2 := Id.run do
   for i in [0:n + 1] do for j in [0:m + 1] do
     let p := f (us.get! i) (vs.get! j) - mid
     pts := ((pts.push p.x).push p.y).push p.z
-  return ⟨n, m, us, vs, mid, pts⟩
+  -- Along `v` in each row, then along `u` in each column of those.
+  let rows := (Array.range (n + 1)).map fun (i : Nat) => chebyshev pts (3 * i * (m + 1)) 3 m
+  let flat := fun (l : Array (Array Pt)) => l.foldl (init := FloatArray.emptyWithCapacity (3 * (n + 1) * (m + 1))) fun (a : FloatArray) (r : Array Pt) =>
+    r.foldl (fun (a : FloatArray) (p : Pt) => ((a.push p.x).push p.y).push p.z) a
+  let byRow := flat rows
+  let cols := (Array.range (m + 1)).map fun (j : Nat) => chebyshev byRow (3 * j) (3 * (m + 1)) n
+  let c := (Array.range (n + 1)).map fun (k : Nat) => cols.map (·[k]!)
+  -- (Each way `2u - 1` goes twice as fast as `u`.)
+  let cu := ((Array.range (m + 1)).map fun (j : Nat) => (chebyshevRate (cols[j]!)).map (·.smul 2))
+  let cu := (Array.range (n + 1)).map fun (k : Nat) => cu.map (·[k]!)
+  let cv := c.map fun (r : Array Pt) => (chebyshevRate r).map (·.smul 2)
+  let rims := #[chebyshev pts 0 (3 * (m + 1)) n, chebyshev pts (3 * m) (3 * (m + 1)) n, chebyshev pts 0 3 m, chebyshev pts (3 * n * (m + 1)) 3 m]
+  return ⟨n, m, mid, flat c, flat cu, flat cv, rims.map fun (r : Array Pt) => flat #[r]⟩
 
 /-- How many places along a curve hold it to `tol`, if 16 do; and how far off it is with the most that were tried. -/
 def placesFor (f : Path) (tol : Float) : Option Nat × Float := Id.run do

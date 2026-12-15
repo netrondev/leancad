@@ -88,6 +88,9 @@ Proved, on Lean's three standard axioms (`proofs/`):
 - `box_right`, `boxesCommon_right`, `sphere_right`: for these three cases the volume the kernel
   gives, run inside the proof checker, is the volume of the recipe's set of points as Mathlib
   defines volume.
+- `Turns.nonneg`, `neg`, `once`, `low`, `high`: how often a face of a moving body changes from going out
+  to going in along a part of an edge told by polynomials. The parts by Bernstein's polynomials count it: never if all
+  are on one side, once if they go over once, and else each half is asked.
 
 Not proved: signs, quotients and roots; the enclosures; the trim and the measures in general;
 any area; the STEP writer. These are tested, not proved: by brep-bench, and by `Tests.lean`, which
