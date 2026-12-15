@@ -443,11 +443,18 @@ def offAt (w : Filling) (p : Pt) (t : Float) : Float × Float × Float :=
   let q := w.motion.back t p; let (d, n) := w.shell.offs q; let v := (w.goes t).at_ q
   (d, -(n.dot v), v.len)
 
+/-- What goes as a cubic from 0 to 1, by what it is at both and how fast it goes there: where the lowest is between, and how low. -/
+def dipOf (x g y h : Float) : Float × Float :=
+  let k := 3 * (y - x) - 2 * g - h; let l := g + h - 2 * (y - x)
+  let s := -g / (k + (k * k - 3 * g * l).sqrt); let z := x + s * (g + s * (k + s * l))
+  if s > 0 && s < 1 && z < min x y then (s, z) else if x < y then (0, x) else (1, y)
+
 /-- The least of that from one moment to another, or some of it below zero, by what it is at both. How far a place is from any one
 face, edge or corner, also one that is the nearest only somewhere between, bends down by no more than the place's way does, and the
-most hollow face under it by how fast it goes: with so much of `(t - a) (t - b)` added it bends up, is the same at both, and is no
-less between. So it is above its tangents there, and no lower than where they meet: it is asked there if that is below zero, and then
-between there and both. One that is under its own tangent is of something else that comes nearer somewhere between: so it is halved. -/
+most hollow face near by how fast it goes: with so much of `(t - a) (t - b)` added it bends up, is the same at both, and is no
+less between. So it is above its tangents there, and no lower than where they meet. Where that does not tell, it is as low as the cubics
+from each to one between them, if that is more than how far the one from end to end is off there (which it is by sixteen times more
+than they are). Else each half is asked: something else comes nearer in one. -/
 def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float × Float → Float → Float × Float × Float → Float
   | 0, _, (x, _), _, (y, _) => min x y
   | more + 1, a, (x, g, v), b, (y, h, u) =>
@@ -455,14 +462,16 @@ def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float × Float �
     if x < 0 || y < 0 || x + y > fast * d || d < 1e-13 then min x y else
     let bend := w.bend + w.shell.hollow (w.motion.back a p) (min x y + 2 * fast * d) * fast * fast
     let g' := g - bend * d / 2; let h' := h + bend * d / 2
-    let m := a + (y - x - h' * d) / (g' - h')
     let other := min (y - (x + g' * d)) (x - (y - h' * d)) < -1e-15 * w.shell.size
-    if !other && (g' ≥ 0 || h' ≤ 0 || x + g' * (m - a) > 0) then min x y else
-      let m := if other || !m.isFinite then (a + b) / 2 else max (a + 1e-2 * d) (min (b - 1e-2 * d) m)
-      let z := w.offAt p m
-      if z.1 < 0 then z.1 else
-        let l := lowest w p more a (x, g, v) m z
-        if l < 0 then l else min l (lowest w p more m z b (y, h, u))
+    if !other && (g' ≥ 0 || h' ≤ 0 || x + g' * (y - x - h' * d) / (g' - h') > 0) then min x y else
+    let s := max 0.25 (min 0.75 (dipOf x (g * d) y (h * d)).1); let m := a + s * d; let z := w.offAt p m
+    if z.1 < 0 then z.1 else
+    let k := 3 * (y - x) - (2 * g + h) * d; let l := (g + h) * d - 2 * (y - x)
+    let miss := (z.1 - (x + s * (g * d + s * (k + s * l)))).abs + (z.2.1 * d - (g * d + s * (2 * k + s * 3 * l))).abs
+    let low := min (dipOf x (g * s * d) z.1 (z.2.1 * s * d)).2 (dipOf z.1 (z.2.1 * (1 - s) * d) y (h * (1 - s) * d)).2
+    if low.abs > miss then low else
+      let first := lowest w p more a (x, g, v) m z
+      if first < 0 then first else min first (lowest w p more m z b (y, h, u))
 
 /-- Below zero where the body is at some moment. -/
 def side (w : Filling) (p : Pt) : Float := Id.run do
