@@ -7,7 +7,8 @@ How many roots lie between two numbers is told by the signs of a row of remainde
 the sign of any other polynomial at a root (Tarski). The polynomials' numbers are the kernel's exact
 ones, so nothing here has a tolerance: a line that touches a surface has one root there, not two or none.
 
-Where a line or a closed curve meets a surface is told so, whatever the surface's degree.
+Where a line or a closed curve meets a surface is told so, whatever the surface's degree. Such a place is put in
+order with any other on its curve, and a rational found between two (`Num`).
 
 Not here yet: sums and products of two such numbers, which want resultants.
 -/
@@ -47,6 +48,13 @@ def mul (p q : Poly) : Poly :=
 def eval (p : Poly) (x : Surd) : Surd := p.c.foldr (fun (a acc : Surd) => a + x * acc) (0 : Surd)
 
 def deriv (p : Poly) : Poly := trim ((p.c.zipIdx.drop 1).map fun (a, i) => Surd.ofRat (i : Rat) * a)
+
+/-- `p (x - c)`: its roots are `c` more. -/
+def shift (p : Poly) (c : Rat) : Poly :=
+  p.c.foldr (fun (a : Surd) (acc : Poly) => add (const a) (mul ⟨[Surd.ofRat (-c), 1]⟩ acc)) (⟨[]⟩ : Poly)
+
+/-- What holds every value it has over an enclosure. -/
+def over (p : Poly) (x : Iv) : Iv := p.c.foldr (fun (a : Surd) (acc : Iv) => Iv.ofSurd a + x * acc) (Iv.ofRat 0)
 
 def npow (x : Surd) : Nat → Surd
   | 0 => 1
@@ -140,14 +148,17 @@ def isolate : Nat → Poly → Rat → Rat → Option (List Alg)
       | some l, some r => some (l ++ (if hit then [⟨p, m, m⟩] else []) ++ r)
       | _, _ => none
 
+/-- With each of its roots once: what divides it and its slope is its roots that are more than once. -/
+def squarefree (p : Poly) : Poly :=
+  let twice := (chain p (deriv p)).getLast?.getD p
+  if twice.degree = 0 then p else (divMod p twice).1
+
 /-- Every real root, each once however many times it is one, in rising order. None of the polynomial
 that is nothing, which is zero everywhere. -/
 def roots (p : Poly) : Option (List Alg) :=
   if p.isZero then none
   else
-    -- (What divides it and its slope is its roots that are more than once.)
-    let twice := (chain p (deriv p)).getLast?.getD p
-    let p := if twice.degree = 0 then p else (divMod p twice).1
+    let p := p.squarefree
     if p.degree = 0 then some []
     else
       -- (Cauchy: no root is as far from zero as the sum of the sizes over the first number's.)
@@ -164,9 +175,12 @@ end Poly
 
 namespace Alg
 
-/-- The sign of a polynomial at it. -/
+/-- The sign of a polynomial at it: by what the polynomial comes to over the two numbers it is between, where
+that is clear of zero, and else by the row of remainders. -/
 def sign (x : Alg) (q : Poly) : Int :=
-  if x.lo = x.hi then (q.eval (Surd.ofRat x.lo)).sign else Poly.query x.p q x.lo x.hi
+  if x.lo = x.hi then (q.eval (Surd.ofRat x.lo)).sign else
+    let v := q.over ⟨x.lo, x.hi⟩
+    if v.lo > 0 then 1 else if v.hi < 0 then -1 else Poly.query x.p q x.lo x.hi
 
 /-- Its sign less a rational. -/
 def cmpRat (x : Alg) (c : Rat) : Int := x.sign ⟨[Surd.ofRat (-c), 1]⟩
@@ -200,7 +214,79 @@ def within (x : Alg) (bits : Nat) : Iv :=
 /-- A rational within `2^-bits` of it. -/
 def rat (x : Alg) (bits : Nat) : Rat := let i := x.within bits; (i.lo + i.hi) / 2
 
+/-- Between two numbers no further apart than `2^-bits` of the nearer of them to zero: as fine as a float of that
+many bits. Zero is told first, as nothing is fine against it. Any other root is no nearer zero than `|aₖ| / size`,
+`aₖ` the first of the polynomial's numbers that is not zero (Cauchy's bound, of the polynomial turned end for end);
+once the two are within `2^-(bits+1)` of that they are fine enough, which says how many halvings are enough. -/
+def fine (x : Alg) (bits : Nat) : Alg :=
+  if x.lo = x.hi then x
+  else if x.cmpRat 0 = 0 then ⟨x.p, 0, 0⟩
+  else
+    let low := (x.p.c.find? fun a => a.sign != 0).getD 1
+    go bits ((Poly.above (Surd.ofRat (x.hi - x.lo) * x.p.size / low.abs)).log2 + bits + 2) x
+where
+  go (bits : Nat) : Nat → Alg → Alg
+    | 0, y => y
+    | fuel + 1, y =>
+      let near := min (if y.lo < 0 then -y.lo else y.lo) (if y.hi < 0 then -y.hi else y.hi)
+      if y.lo = y.hi || (y.lo * y.hi > 0 && (y.hi - y.lo) * (2 ^ bits : Nat) ≤ near) then y else go bits fuel y.halve
+
+/-- It and a rational more. -/
+def shift (x : Alg) (c : Rat) : Alg := ⟨x.p.shift c, x.lo + c, x.hi + c⟩
+
 end Alg
+
+/-- An enclosure of a sum of roots no wider than `2^-bits`. Each term's root is told to `2^-n` and its product
+rounded by as much at either end, so a term is `(|q| + 2) 2^-n` wide at most: `n` is as many bits more as the
+sum of those comes to. -/
+def Surd.within (x : Surd) (bits : Nat) : Iv :=
+  let sum : Rat := x.terms.foldl (fun acc (t : Nat × Rat) => acc + (if t.2 < 0 then -t.2 else t.2) + 1) 0
+  Iv.ofSurd x (bits + sum.ceil.toNat.log2 + 2)
+
+/-- A number along a curve: a quotient of two sums of roots, the lower of them above zero, or a root of a
+polynomial. -/
+inductive Num where
+  | quot (n d : Surd)
+  | root (x : Alg)
+deriving Inhabited
+
+namespace Num
+
+/-- -1 where it is below another, 1 above, 0 where they are one number. -/
+def cmp : Num → Num → Int
+  | quot n d, quot n' d' => (n * d' - n' * d).sign
+  | root x, quot n d => x.sign ⟨[-n, d]⟩
+  | quot n d, root x => -(x.sign ⟨[-n, d]⟩)
+  | root x, root y => x.cmp y
+
+/-- Two rationals it is between. -/
+def iv : Num → Iv
+  | quot n d => Iv.ofSurd (n / d)
+  | root x => ⟨x.lo, x.hi⟩
+
+/-- Two no more than `2^-bits` apart. -/
+def within : Num → Nat → Iv
+  | quot n d, bits => (n / d).within bits
+  | root x, bits => x.within bits
+
+/-- A polynomial it is a root of. -/
+def poly : Num → Poly
+  | quot n d => ⟨[-n, d]⟩
+  | root x => x.p
+
+/-- A rational strictly between it and one above it: between what is known of the two already, where that tells
+them apart. Else they are told as finely as tells apart any two roots of the two's polynomials (`Poly.apart`, of
+their product with each root once): two that differ by more than `2^-(d-2)`, each known to `2^-d`. -/
+def between (a b : Num) : Rat :=
+  let amid := fun (i j : Iv) => if i.hi < j.lo then some ((i.hi + j.lo) / 2) else none
+  match amid a.iv b.iv with
+  | some m => m
+  | none =>
+    let d := (Poly.mul a.poly b.poly).squarefree.apart + 2
+    let i := a.within d; let j := b.within d
+    (i.hi + j.lo) / 2
+
+end Num
 
 /-- A surface's polynomial along the line `p + t d`, in `t`. -/
 def Surf.onLine (s : Surf) (p d : P3) : Poly :=
