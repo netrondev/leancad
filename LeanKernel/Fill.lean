@@ -56,6 +56,20 @@ def Facet.up (f : Facet) (u v : Float) : Pt := let n := (f.skin.normal u v).unit
 /-- Whether some numbers are within what is round it, as straight bits. -/
 def Facet.has (f : Facet) (u v : Float) : Bool := f.loops.foldl (fun (b : Bool) (l : Array (Float × Float)) => b != within l (u, v)) false
 
+/-- Where a face is on its sheet, by the cells of a grid over all its loops go over: of each whether it is off the face, all on it, or
+(then `2 +` its number among those) one that what is round the face passes: of those whether the middle is on the face, the straight
+bits of the loops that come into it, and those of the edges in space near it. -/
+structure FaceMap where
+  u0 : Float
+  u1 : Float
+  v0 : Float
+  v1 : Float
+  nu : Nat
+  nv : Nat
+  state : Array Nat
+  near : Array (Bool × Array ((Float × Float) × (Float × Float)) × Array Nat)
+deriving Inhabited
+
 /-- What a small part of a face tells of where it can be the nearest. -/
 structure Fan where
   /-- the way out in its middle, how far from there it goes, and by how much that way changes over it -/
@@ -64,10 +78,6 @@ structure Fan where
   lean : Float
   /-- how much it bends in, where it does the most -/
   hollow : Float
-  /-- half of what it goes over by either number, and whether all of it is on the face -/
-  du : Float
-  dv : Float
-  whole : Bool
 deriving Inhabited
 
 structure Shell where
@@ -79,6 +89,7 @@ structure Shell where
   side : Pt → Float
   /-- the faces in small parts, each with its face, and then the edges by the knots they are up to -/
   bits : Array (Nat × Patch)
+  maps : Array FaceMap
   fans : Array Fan
   rims : Array (Nat × Nat)
   tree : Boxes
@@ -116,9 +127,9 @@ def facetOf (n : Net) (f : Face) : Facet := Id.run do
       bulge := max bulge (cubic a b 0.5 - a.p.mix b.p 0.5).len
   return ⟨s, f.out, uses, f.loops.map (trail n.pieces), segs, whose, 2 * bulge + 1e-9 * n.size, (pts.foldl lower pts[0]!, pts.foldl upper pts[0]!)⟩
 
-/-- A face's sheet in small parts, those that are on the face or may be, each with half of what it goes over by either number, and
-whether none of the face's border is near. -/
-def Facet.bits (f : Facet) (fine : Float) : Array (Patch × Float × Float × Bool) := Id.run do
+/-- A face's sheet in small parts, those that are on the face or may be, each with half of what it goes over by either number; and
+where on its sheet the face is. -/
+def Facet.bits (f : Facet) (fine : Float) : FaceMap × Array (Patch × Float × Float) := Id.run do
   let all := f.loops.flatten
   let in_ := fun (x : Float) => max 0.0 (min 1.0 x)
   let (u0, u1, v0, v1) := all.foldl (init := ((1.0, 0.0, 1.0, 0.0) : Float × Float × Float × Float)) fun (a, b, c, d) (u, v) =>
@@ -127,17 +138,26 @@ def Facet.bits (f : Facet) (fine : Float) : Array (Patch × Float × Float × Bo
   let s : Skin := ⟨fun (u v : Float) => f.skin.at_ (u0 + (u1 - u0) * u) (v0 + (v1 - v0) * v), .spline⟩
   let g := s.grid fine
   let du := 0.5 * (u1 - u0) / g.nu.real; let dv := 0.5 * (v1 - v0) / g.nv.real
-  let mut out : Array (Patch × Float × Float × Bool) := #[]
+  let bits := f.loops.flatMap fun (l : Array (Float × Float)) => (Array.range l.size).map fun (i : Nat) => (l[i]!, l[(i + 1) % l.size]!)
+  let mut out : Array (Patch × Float × Float) := #[]
+  let mut state := Array.replicate (g.nu * g.nv) 0; let mut near := #[]
   for c in g.cells do
     let u := u0 + (u1 - u0) * c.u; let v := v0 + (v1 - v0) * c.v
-    let near := f.loops.any fun (l : Array (Float × Float)) => (Array.range l.size).any fun (i : Nat) =>
-      let (a, b) := l[i]!; let (x, y) := l[(i + 1) % l.size]!
+    let into := bits.filter fun (((a, b), (x, y)) : (Float × Float) × (Float × Float)) =>
       let hu := 1.1 * du; let hv := 1.1 * dv
       min a x ≤ u + hu && max a x ≥ u - hu && min b y ≤ v + hv && max b y ≥ v - hv &&
         -- (Nor is all of it to one side of that bit.)
         ((x - a) * (v - b) - (y - b) * (u - a)).abs ≤ (x - a).abs * hv + (y - b).abs * hu
-    if near || f.has u v then out := out.push ({ c with u, v }, du, dv, !near)
-  return out
+    let k := (c.u * g.nu.real).floor.toUInt64.toNat * g.nv + (c.v * g.nv.real).floor.toUInt64.toNat
+    let has := f.has u v
+    if !into.isEmpty then
+      let pad : Pt := let r := f.bulge + 0.1 * (c.hi - c.lo).len; ⟨r, r, r⟩
+      let close := (Array.range f.whose.size).filter fun (i : Nat) => let at_ := fun (k : Nat) => f.segs.get! (6 * i + k)
+        meets (lower ⟨at_ 0, at_ 1, at_ 2⟩ ⟨at_ 3, at_ 4, at_ 5⟩) (upper ⟨at_ 0, at_ 1, at_ 2⟩ ⟨at_ 3, at_ 4, at_ 5⟩) (c.lo - pad) (c.hi + pad)
+      state := state.set! k (2 + near.size); near := near.push (has, into, close)
+    else if has then state := state.set! k 1
+    if !into.isEmpty || has then out := out.push ({ c with u, v }, du, dv)
+  return (⟨u0, u1, v0, v1, g.nu, g.nv, state, near⟩, out)
 
 /-- An edge whose places have their numbers on each of its sheets: it is found as where two cross, and may lie on more. -/
 def Piece.everywhere (q : Piece) (skins : Array Skin) : Piece :=
@@ -179,14 +199,16 @@ def Shell.of (n : Net) (side : Pt → Float) : Except String Shell := do
       throw s!"an edge of {sides[i]!.size} faces, about {repr (p.knots[p.knots.size / 2]!).p}"
   let size := n.size
   let bits := (facets.mapIdx fun (i : Nat) (f : Facet) => Task.spawn fun _ =>
-    (f.bits (wide / 96)).map fun ((c, du, dv, whole) : Patch × Float × Float × Bool) =>
+    let (map, bits) := f.bits (wide / 96)
+    (map, bits.map fun ((c, du, dv) : Patch × Float × Float) =>
       let n := f.up c.u c.v
       let (wide, fan, hollow) := (#[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)] : Array (Float × Float)).foldl
         (init := (0.0, 0.0, f.hollow c.u c.v)) fun ((l, m, k) : Float × Float × Float) (x, y) =>
           let (u, v) := (max 0 (min 1 (c.u + x * du)), max 0 (min 1 (c.v + y * dv)))
           (max l (f.skin.at_ u v - c.p).len, max m (f.up u v - n).len, if x == 0 || y == 0 then k else max k (f.hollow u v))
       -- (Somewhat more than it is at those.)
-      ((i, c), (⟨n, 1.1 * wide + 1e-9 * size, 1.3 * fan + 1e-6, 1.1 * hollow, du, dv, whole⟩ : Fan))).flatMap Task.get
+      ((i, c), (⟨n, 1.1 * wide + 1e-9 * size, 1.3 * fan + 1e-6, 1.1 * hollow⟩ : Fan)))).map Task.get
+  let maps := bits.map (·.1); let bits := bits.flatMap (·.2)
   let (bits, fans) := (bits.map (·.1), bits.map (·.2))
   let rims := (Array.range n.pieces.size).flatMap fun (i : Nat) => if sides[i]!.isEmpty then #[] else
     (Array.range (n.pieces[i]!.knots.size - 1)).map fun (k : Nat) => (i, k + 1)
@@ -194,7 +216,7 @@ def Shell.of (n : Net) (side : Pt → Float) : Except String Shell := do
     let l := n.pieces[i]!.knots; let a := l[k - 1]!; let b := l[k]!
     let r := (cubic a b 0.5 - a.p.mix b.p 0.5).len * 2 + 1e-9 * n.size; let g : Pt := ⟨r, r, r⟩
     (lower a.p b.p - g, upper a.p b.p + g)
-  return ⟨n.pieces, facets, sides, n.size, side, bits, fans, rims, .of boxes, wide⟩
+  return ⟨n.pieces, facets, sides, n.size, side, bits, maps, fans, rims, .of boxes, wide⟩
 
 /-- How far a place is from one of those parts at the least: it is in its box, and in a layer along its own plane. -/
 def Shell.bound (s : Shell) (p : Pt) (i : Nat) : Float :=
@@ -252,38 +274,58 @@ def Piece.footOn (q : Piece) (k : Nat) (p : Pt) (size : Float) : Knot × Float :
       t := next
   return (x, t)
 
-/-- Whether a place of a face's sheet is on the face: by the straight bits round it, and near those by the edge itself. -/
-def Shell.holds (s : Shell) (f : Facet) (p : Pt) (u v : Float) : Bool :=
-  let (d, i) := nearSeg f.segs p f.whose.size 0 1e300 0
-  if d > f.bulge * f.bulge then f.has u v else
-    let (j, k) := f.whose[i]!
-    let e := f.uses[j]!; let q := s.pieces[e.piece]!
-    let (x, t) := q.footOn k p s.size
-    if (k = 1 && t ≤ 0) || (k + 1 = q.knots.size && t ≥ 1) then f.has u v else
-      let n := f.up x.par[2 * e.slot]! x.par[2 * e.slot + 1]!
-      (p - x.p).dot (n.cross (if e.fwd then x.way else -x.way)) ≥ 0
+/-- Whether a place of a face's sheet is on the face: by the cell of it that it is in, and if what is round the face passes that, by
+the straight bits round it near it, and near those by the edge itself; else by how many of them are between it and the middle. -/
+def Shell.holds (s : Shell) (k : Nat) (p : Pt) (u v : Float) : Bool :=
+  let f := s.facets[k]!; let m := s.maps[k]!
+  let x := (u - m.u0) / (m.u1 - m.u0); let y := (v - m.v0) / (m.v1 - m.v0)
+  if !(x ≥ 0 && x ≤ 1 && y ≥ 0 && y ≤ 1) then false else
+  let i := min (m.nu - 1) (x * m.nu.real).floor.toUInt64.toNat; let j := min (m.nv - 1) (y * m.nv.real).floor.toUInt64.toNat
+  match m.state[i * m.nv + j]! with
+  | 0 => false
+  | 1 => true
+  | t =>
+    let (mid, into, close) := m.near[t - 2]!
+    let off := fun (i : Nat) => let at_ := fun (k : Nat) => f.segs.get! (6 * i + k)
+      let a : Pt := ⟨at_ 0, at_ 1, at_ 2⟩; let w : Pt := ⟨at_ 3, at_ 4, at_ 5⟩ - a
+      (p - a - w.smul (max 0 (min 1 ((p - a).dot w / (w.dot w + 1e-300))))).len
+    let (d, n) := close.foldl (init := (1e300, 0)) fun (b : Float × Nat) (i : Nat) => let d := off i; if d < b.1 then (d, i) else b
+    if d ≤ f.bulge then
+      let (j, k) := f.whose[n]!
+      let e := f.uses[j]!; let q := s.pieces[e.piece]!
+      let (x, t) := q.footOn k p s.size
+      if (k = 1 && t ≤ 0) || (k + 1 = q.knots.size && t ≥ 1) then f.has u v else
+        let n := f.up x.par[2 * e.slot]! x.par[2 * e.slot + 1]!
+        (p - x.p).dot (n.cross (if e.fwd then x.way else -x.way)) ≥ 0
+    else
+      -- (From it to the middle, how many it crosses.)
+      let c : Float × Float := (m.u0 + (m.u1 - m.u0) * (i.real + 0.5) / m.nu.real, m.v0 + (m.v1 - m.v0) * (j.real + 0.5) / m.nv.real)
+      let turn := fun (p q r : Float × Float) => (q.1 - p.1) * (r.2 - p.2) - (q.2 - p.2) * (r.1 - p.1)
+      into.foldl (init := mid) fun (in_ : Bool) ((a, b) : (Float × Float) × (Float × Float)) =>
+        if turn a b (u, v) * turn a b c < 0 && turn (u, v) c a * turn (u, v) c b < 0 then !in_ else in_
 
 /-- How far a place is from a solid's boundary, below zero within, by the nearest place there is, of a face or an edge; and the way
 that grows the fastest, which is by as much as one goes. -/
-def Shell.offs (s : Shell) (p : Pt) : Float × Pt :=
-  let (d, up) : Float × (Unit → Float × Pt) := nearestOf p (fun (i : Nat) (best : Float) =>
+def Shell.offs (s : Shell) (p : Pt) (near : Nat × Float × Float := (0, -1, -1)) : Float × Pt × (Nat × Float × Float) :=
+  let far : Nat → Float → Option (Float × (Unit → Float × Pt) × (Nat × Float × Float)) := fun (i : Nat) (best : Float) =>
     if s.bound p i ≥ best then none else
       if i < s.bits.size then
         let fan := s.fans[i]!; let (j, c) := s.bits[i]!; let f := s.facets[j]!
         -- (What it is square over is no further to the side of its middle than it goes, and than the way out leans over so far.)
         let w := p - c.p; let h := w.dot fan.n; let side := fan.wide + best * fan.lean
         if w.dot w - h * h > side * side || (f.skin.form.under p).any fun q => (q - p).len ≥ best then none else
-          let (u, v) := f.skin.under p c.u c.v; let q := f.skin.at_ u v
+          let (u, v) := if i == near.1 && near.2.1 ≥ 0 then f.skin.under p near.2.1 near.2.2 else f.skin.under p c.u c.v
+          let q := f.skin.at_ u v
           let d := (q - p).len
           -- (Only where it is square over it: past a border of the sheet the nearest is an edge's, that tells the side there.)
           if !(d < best) then none else
             let n := f.up u v
-            if ((p - q).cross n).len ≤ 1e-6 * d + 1e-9 * s.size && ((fan.whole && (u - c.u).abs ≤ fan.du && (v - c.v).abs ≤ fan.dv) || s.holds f q u v) then
-              some (d, fun _ => (if (p - q).dot n < 0 then -d else d, n)) else none
+            if ((p - q).cross n).len ≤ 1e-6 * d + 1e-9 * s.size && s.holds j q u v then
+              some (d, fun (_ : Unit) => (if (p - q).dot n < 0 then -d else d, n), (i, u, v)) else none
       else
         let (j, k) := s.rims[i - s.bits.size]!
         let q := s.pieces[j]!; let (x, t) := q.footOn k p s.size; let d := (x.p - p).len
-        if !(d < best) then none else some (d, fun _ =>
+        if !(d < best) then none else some (d, (fun (_ : Unit) =>
           let l := s.sides[j]!
           -- (At a corner more than two faces meet.)
           let from_ := (p - x.p).smul (1 / (d + 1e-300)); let told := fun (within : Bool) => if within then (-d, -from_) else (d, from_)
@@ -293,8 +335,12 @@ def Shell.offs (s : Shell) (p : Pt) : Float × Pt :=
             let (n, w) := up l[0]!; let (m, _) := up l[1]!
             let g := (p - x.p).dot n; let h := (p - x.p).dot m
             -- (Out of one that stands out is past either face, of a hollow one past both.)
-            told ((if (n.cross m).dot w > 0 then max g h else min g h) < 0))) s.tree (1e300, fun (_ : Unit) => (1e300, (⟨0, 0, 0⟩ : Pt)))
-  if d < 1e300 then up () else (1e300, ⟨0, 0, 0⟩)
+            told ((if (n.cross m).dot w > 0 then max g h else min g h) < 0)), (i, 0, 0))
+  -- (First by the part that was the nearest from somewhere near: that is near again.)
+  let none_ : Float × (Unit → Float × Pt) × (Nat × Float × Float) := (1e300, fun _ => (1e300, ⟨0, 0, 0⟩), (0, -1, -1))
+  let first := if near.2.1 < 0 then none_ else (far near.1 1e300).getD none_
+  let (_, up, at_) := nearestOf p (fun i best => if i == near.1 && near.2.1 ≥ 0 then none else far i best) s.tree first
+  let (d, n) := up (); (d, n, at_)
 def Shell.off (s : Shell) (p : Pt) : Float := (s.offs p).1
 
 /-- How much its faces bend in, where they do the most no further than so far from a place. -/
@@ -439,9 +485,9 @@ def doubt (w : Filling) (p : Pt) : Nat → Nat → Nat
     if d ≤ 0.51 * w.step then i else w.doubt p left (i + max 1 (d / w.step - 0.51).ceil.toUInt64.toNat)
 
 /-- How far a place is from the body at a moment, how fast that grows, and how fast the place goes by it. -/
-def offAt (w : Filling) (p : Pt) (t : Float) : Float × Float × Float :=
-  let q := w.motion.back t p; let (d, n) := w.shell.offs q; let v := (w.goes t).at_ q
-  (d, -(n.dot v), v.len)
+def offAt (w : Filling) (p : Pt) (t : Float) (near : Nat × Float × Float := (0, -1, -1)) : Float × Float × Float × Nat × Float × Float :=
+  let q := w.motion.back t p; let (d, n, near) := w.shell.offs q near; let v := (w.goes t).at_ q
+  (d, -(n.dot v), v.len, near)
 
 /-- What goes as a cubic from 0 to 1, by what it is at both and how fast it goes there: where the lowest is between, and how low. -/
 def dipOf (x g y h : Float) : Float × Float :=
@@ -455,23 +501,23 @@ most hollow face near by how fast it goes: with so much of `(t - a) (t - b)` add
 less between. So it is above its tangents there, and no lower than where they meet. Where that does not tell, it is as low as the cubics
 from each to one between them, if that is more than how far the one from end to end is off there (which it is by sixteen times more
 than they are). Else each half is asked: something else comes nearer in one. -/
-def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float × Float → Float → Float × Float × Float → Float
+def lowest (w : Filling) (p : Pt) : Nat → Float → Float × Float × Float × Nat × Float × Float → Float → Float × Float × Float × Nat × Float × Float → Float
   | 0, _, (x, _), _, (y, _) => min x y
-  | more + 1, a, (x, g, v), b, (y, h, u) =>
+  | more + 1, a, (x, g, v, near), b, (y, h, u, _) =>
     let d := b - a; let fast := max u v + w.bend * d
     if x < 0 || y < 0 || x + y > fast * d || d < 1e-13 then min x y else
     let bend := w.bend + w.shell.hollow (w.motion.back a p) (min x y + 2 * fast * d) * fast * fast
     let g' := g - bend * d / 2; let h' := h + bend * d / 2
     let other := min (y - (x + g' * d)) (x - (y - h' * d)) < -1e-15 * w.shell.size
     if !other && (g' ≥ 0 || h' ≤ 0 || x + g' * (y - x - h' * d) / (g' - h') > 0) then min x y else
-    let s := max 0.25 (min 0.75 (dipOf x (g * d) y (h * d)).1); let m := a + s * d; let z := w.offAt p m
+    let s := max 0.25 (min 0.75 (dipOf x (g * d) y (h * d)).1); let m := a + s * d; let z := w.offAt p m near
     if z.1 < 0 then z.1 else
     let k := 3 * (y - x) - (2 * g + h) * d; let l := (g + h) * d - 2 * (y - x)
     let miss := (z.1 - (x + s * (g * d + s * (k + s * l)))).abs + (z.2.1 * d - (g * d + s * (2 * k + s * 3 * l))).abs
     let low := min (dipOf x (g * s * d) z.1 (z.2.1 * s * d)).2 (dipOf z.1 (z.2.1 * (1 - s) * d) y (h * (1 - s) * d)).2
     if low.abs > miss then low else
-      let first := lowest w p more a (x, g, v) m z
-      if first < 0 then first else min first (lowest w p more m z b (y, h, u))
+      let first := lowest w p more a (x, g, v, near) m z
+      if first < 0 then first else min first (lowest w p more m z b (y, h, u, near))
 
 /-- Below zero where the body is at some moment. -/
 def side (w : Filling) (p : Pt) : Float := Id.run do
@@ -499,7 +545,7 @@ def side (w : Filling) (p : Pt) : Float := Id.run do
     for _ in [0:last - first + 2] do
       if x.1 < 0 then return x.1
       if a ≥ b then break
-      let next := min b (a + max (1.02 / n) (0.9 * x.1 / (x.2.2 + 1e-300))); let y := w.offAt p next
+      let next := min b (a + max (1.02 / n) (0.9 * x.1 / (x.2.2.1 + 1e-300))); let y := w.offAt p next x.2.2.2
       let d := w.lowest p 60 a x next y
       if d < 0 then return d
       a := next; x := y
@@ -571,7 +617,7 @@ end Filling
 
 /-- A face in such parts. -/
 def Facet.quads (f : Facet) (fine : Float) : Array Quad :=
-  (f.bits fine).map fun ((c, du, dv, _) : Patch × Float × Float × Bool) =>
+  (f.bits fine).2.map fun ((c, du, dv) : Patch × Float × Float) =>
     let at_ := fun (u v : Float) => let n := f.up u v; (⟨f.skin.at_ u v, n, n⟩ : Spot)
     ⟨at_ (c.u - du) (c.v - dv), at_ (c.u + du) (c.v - dv), at_ (c.u - du) (c.v + dv), at_ (c.u + du) (c.v + dv)⟩
 
