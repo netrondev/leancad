@@ -317,6 +317,9 @@ def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
     if first then #[(a, x, c, d, deep + 1), (x, b, c, d, deep + 1)] else #[(a, b, c, y, deep + 1), (a, b, y, d, deep + 1)]
   let mut cuts : Array (Float × Float × Bool × Bool) := #[]
   let mut out := #[]
+  -- (What each part came to, net and turns or halving, which no cut changes: the parts no new cut goes through are the same
+  -- in the next round.)
+  let mut seen : Array ((Float × Float × Float × Float × Nat) × Option (Net2 × Array (Float × Float × Bool × Bool)) × Bool) := #[]
   for _ in [0:4] do
     out := #[]
     let before := cuts.size
@@ -328,19 +331,24 @@ def netted (f : Float → Float → Pt) (tol : Float) : Array Skin := Id.run do
     for _ in [0:1024] do
       let some (a, b, c, d, deep) := todo.back? | break
       todo := todo.pop
-      let part := fun (u v : Float) => f (a + (b - a) * u) (c + (d - c) * v)
-      let most := fun (l : Array (Option Nat × Float)) => l.foldl (init := (some 1, 0.0)) fun (m, e) (x, f) =>
-        ((match m, x with | some m, some x => some (max m x) | _, _ => none), max e f)
-      let (n, e) := most (#[0.0, 0.37, 0.71, 1].map fun v => placesFor (fun u => part u v) tol)
-      let (m, f) := most (#[0.0, 0.37, 0.71, 1].map fun u => placesFor (fun v => part u v) tol)
-      let net := net2 part (n.getD 16) (m.getD 16)
-      let holds := n.isSome && m.isSome && #[(0.53, 0.21), (0.17, 0.55), (0.86, 0.84)].all fun (u, v) => (net.at_ u v - part u v).len < 4 * tol
-      if !holds && deep < 12 then
-        todo := todo ++ halves a b c d deep ((a + b) / 2) ((c + d) / 2) (e > f)
-        continue
+      let key := (a, b, c, d, deep)
+      let (made, first) ← match seen.find? (·.1 == key) with
+        | some (_, r) => pure r
+        | none =>
+          let part := fun (u v : Float) => f (a + (b - a) * u) (c + (d - c) * v)
+          let most := fun (l : Array (Option Nat × Float)) => l.foldl (init := (some 1, 0.0)) fun (m, e) (x, f) =>
+            ((match m, x with | some m, some x => some (max m x) | _, _ => none), max e f)
+          let (n, e) := most (#[0.0, 0.37, 0.71, 1].map fun v => placesFor (fun u => part u v) tol)
+          let (m, f) := most (#[0.0, 0.37, 0.71, 1].map fun u => placesFor (fun v => part u v) tol)
+          let net := net2 part (n.getD 16) (m.getD 16)
+          let holds := n.isSome && m.isSome && #[(0.53, 0.21), (0.17, 0.55), (0.86, 0.84)].all fun (u, v) => (net.at_ u v - part u v).len < 4 * tol
+          let r := if !holds && deep < 12 then (none, decide (e > f)) else (some (net, tails net.at_ part), false)
+          seen := seen.push (key, r)
+          pure r
+      let some (net, turns) := made | todo := todo ++ halves a b c d deep ((a + b) / 2) ((c + d) / 2) first; continue
       out := out.push ⟨net.at_, .spline⟩
       -- (One that was cut at is found again beside the cut.)
-      for (u, v, by_) in tails net.at_ part do
+      for (u, v, by_) in turns do
         let (x, y) := (a + (b - a) * u, c + (d - c) * v)
         if !cuts.any fun (p, q, _) => (x - p).abs < 1e-3 && (y - q).abs < 1e-3 then cuts := cuts.push (x, y, by_)
     if cuts.size = before then break
@@ -356,23 +364,62 @@ def Path.within (f g : Path) (tol : Float) : Bool :=
     let i := (Array.range 33).foldl (fun k i => if (l[i]! - p).len < (l[k]! - p).len then i else k) 0
     (g (nearest g p (i.real / 32)) - p).len < tol
 
+/-- What is told of a body in a box: by how far its middle is from the body's sheets if that is further than the box is wide
+(then all of the box is on that side, and no nearer to them by more than it is from its middle), or as the body tells it,
+or by its eight halves. Each is worked out the first time a place in it is asked, and kept. -/
+inductive Far where
+  | off (d : Float)
+  | near
+  | halves (kids : Array (Thunk Far))
+instance : Inhabited Far := ⟨.near⟩
+
+/-- The middle of the `i`th half, `k` each way, of a box about `c`. -/
+def Far.toward (c : Pt) (k : Float) (i : Nat) : Pt :=
+  c + ⟨if i % 2 = 0 then -k else k, if i / 2 % 2 = 0 then -k else k, if i / 4 = 0 then -k else k⟩
+
+/-- The boxes about `c`, `h` each way from it, for a body whose `side` is how far a place is from its sheets: halved till they
+are less than `least`. -/
+partial def Far.make (side : Pt → Float) (least : Float) (c : Pt) (h : Float) : Far :=
+  let d := side c
+  -- (Its corners are `h √3` off; and a little over, for how near `side` is told.)
+  if d.abs > 1.8 * h then .off d else if h < least then .near else
+    .halves ((Array.range 8).map fun i => Thunk.mk fun _ => make side least (Far.toward c (h / 2) i) (h / 2))
+
+/-- How far a place in such a box is from the sheets, on its side: as the body tells it, or no further than that. -/
+partial def Far.side (f : Far) (side : Pt → Float) (c : Pt) (h : Float) (p : Pt) : Float :=
+  match f with
+  | .off d => let e := (p - c).len; if d > 0 then d - e else d + e
+  | .near => side p
+  | .halves kids =>
+    let i := (if p.x < c.x then 0 else 1) + (if p.y < c.y then 0 else 2) + (if p.z < c.z then 0 else 4)
+    (kids[i]!).get.side side (Far.toward c (h / 2) i) (h / 2) p
+
 /-- The same body, told by how far a place is from its sheets and not only on which side: as far as that is or less, and just
 so far next to them. A body told by its sides alone (as `closed` is) is to be this before it is carried along: how far a
-place is off it then tells when it comes there, and that may be for a moment. -/
+place is off it then tells when it comes there, and that may be for a moment. (Away from its sheets that is told by boxes,
+as `Far`, which is quick; outside all of them, if the body is, by how far a place is from them.) -/
 def Shape.measured (s : Shape) : Shape :=
   let rough := (s.skins.map fun (k : Skin) => Task.spawn fun _ => let g := k.grid 1e300; (g.lo, g.hi)).map Task.get
   let size := (rough.foldl (fun (m : Pt) (b : Pt × Pt) => upper m b.2) rough[0]!.2 - rough.foldl (fun (m : Pt) (b : Pt × Pt) => lower m b.1) rough[0]!.1).len
   let cells : Array (Skin × Patch) := (s.skins.map fun (k : Skin) => Task.spawn fun _ =>
     (k.grid (size / 32)).cells.map fun (c : Patch) => (k, c)).flatMap Task.get
   let tree := Boxes.of (cells.map fun ((_, c) : Skin × Patch) => (c.lo, c.hi))
-  ⟨s.skins, fun p =>
+  let exact := fun p =>
     let d := Boxes.nearest p (fun (i : Nat) =>
       let (k, c) := cells[i]!
       -- (From further off than it is wide its box tells enough.)
       let off := offBox c.lo c.hi p
       if off > (c.hi - c.lo).len then off else
         let (u, v) := k.foot p c.u c.v; (k.at_ u v - p).len) tree size
-    if s.side p < 0 then -d else d, s.plain⟩
+    if s.side p < 0 then -d else d
+  let lo := rough.foldl (fun (m : Pt) (b : Pt × Pt) => lower m b.1) rough[0]!.1
+  let hi := rough.foldl (fun (m : Pt) (b : Pt × Pt) => upper m b.2) rough[0]!.2
+  let c := lo.mix hi 0.5; let h := 1.01 * max (hi.x - lo.x) (max (hi.y - lo.y) (hi.z - lo.z)) / 2
+  let root := Far.make exact (size / 512) c h
+  let shut := (Array.range 8).all fun i => s.side (Far.toward c h i) > 0
+  ⟨s.skins, fun p =>
+    let off := offBox (c - ⟨h, h, h⟩) (c + ⟨h, h, h⟩) p
+    if off > 0 then (if shut then off else exact p) else root.side exact c h p, s.plain⟩
 
 /-- The edges of a body that stand out, each as a curve. -/
 def outEdges (body : Shape) (size : Float) : Array Path := Id.run do
@@ -400,8 +447,8 @@ def outEdges (body : Shape) (size : Float) : Array Path := Id.run do
 
 /-- What a body draws under a motion taken in so many parts, each face by its branches, or else by a net of `net` boxes
 each way (the motion is to go on smoothly past its ends, or it will be by that); its ends left out if they are `clear` of
-all it is put to. -/
-def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3) (clear : Bool := false) : Shape :=
+all it is put to. What it draws is held to it by `held` for a shape of size one, or by `tol` for a body known no better. -/
+def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3) (clear : Bool := false) (tol : Float := held) : Shape :=
   let skins := body.skins
   let spots := skins.flatMap fun (s : Skin) => s.places.1
   let lo := spots.foldl lower spots[0]!; let hi := spots.foldl upper spots[0]!
@@ -427,13 +474,13 @@ def Motion.sweep (m : Motion) (body : Shape) (times : Nat := 4) (net : Nat := 3)
       | _ => #[]
     else
       (((match branches g with | some l => l | none => level3 g net net times) : Array (Float → Float → Pt)).map fun (f : Float → Float → Pt) => Task.spawn fun _ =>
-        netted (fun u v => let p := f u v; m.move p.z (s.at_ p.x p.y)) (size * held)).flatMap Task.get
+        netted (fun u v => let p := f u v; m.move p.z (s.at_ p.x p.y)) (size * tol)).flatMap Task.get
   -- (And those where its sheets run through each other, which no two have as a border.)
   let known := outEdges body size
   let crossed : Array Path := if body.plain.isWhole then #[] else
     ((body.creases fun _ => true).filter fun (e : Crease) => e.convex && !known.any fun (f : Path) => Path.within e.path f (size * 1e-7)).map (·.path)
   let edges := (known ++ crossed).map fun (e : Path) => Task.spawn fun _ => (Array.range times).flatMap fun k =>
-    netted (fun u v => m.move ((k.real + v) / times.real) (e u)) (size * held)
+    netted (fun u v => m.move ((k.real + v) / times.real) (e u)) (size * tol)
   let put := fun (t : Float) => skins.map fun k => (⟨fun u v => m.move t (k.at_ u v), k.form.map (m.move t)⟩ : Skin)
   let ends := if clear then #[] else put 0 ++ put 1
   -- (As deep as the body is there at some time: what is all within the solid bounds nothing.)
