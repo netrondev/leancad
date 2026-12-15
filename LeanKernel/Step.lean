@@ -407,7 +407,7 @@ def partsNear (f : Face) : Res (List (List (List Coedge))) := do
 
 /-- A face's loops, a list to each connected part of it. -/
 def partsOf (f : Face) : Res (List (List (List Coedge))) := do
-  let m ← match f.measure with
+  let m ← match f.exact with
     | .ok m => pure m
     | .error _ => return ← partsNear f
   if m.parts = 1 then return [f.loops]
@@ -547,7 +547,7 @@ def body (b : Brep) : W (List Nat) := do
         (e.ends.map (·.1)).or (e.edge.curve.frame?.map fun (c, u, _) => c + u)
       let (s, inward) ← surface some_ ((f.loops.flatten.flatMap trail).toArray.map fun p => ⟨p.x, p.y, p.z⟩) f.surf
       let n ← put ("ADVANCED_FACE(''," ++ refs bounds ++ "," ++ ref s ++ "," ++ tf (f.out != inward) ++ ")")
-      let third := (({ f with loops := loops } : Face).measure.toOption).map fun m =>
+      let third := (({ f with loops := loops } : Face).measure.toOption).map fun (m, _) =>
         Val.ofSurd (Surd.ofRat (1 / 3)) * ((V3.of m.centre).dot m.vector + m.about)
       let box := match f.surf, loops with
         | .sphere c r2, _ => some ((Box.point c).grow (Iv.sqrtHi (Iv.ofSurd r2).hi))

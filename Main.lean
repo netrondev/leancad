@@ -14,7 +14,7 @@ def told : Res Report → String
   | .ok r =>
     "\"status\": \"ok\", \"closed\": " ++ toString r.closed ++
     ", \"volume\": " ++ r.volume.enclose.decimal 20 ++ ", \"area\": " ++ (r.area.map (·.enclose.decimal 20)).getD "null" ++
-    ", \"volume_exact\": " ++ quote (toString r.volume) ++ ", \"area_exact\": " ++ quote ((r.area.map toString).getD "none") ++
+    ", \"volume_exact\": " ++ quote (if r.near then "none" else toString r.volume) ++ ", \"area_exact\": " ++ quote (if r.near then "none" else (r.area.map toString).getD "none") ++
     ", \"faces\": {" ++ String.intercalate ", " (r.faces.map faceCount) ++
     "}, \"edges\": " ++ toString r.edges ++ ", \"vertices\": " ++ toString r.vertices
 

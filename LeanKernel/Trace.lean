@@ -15,34 +15,19 @@ surfaces about them.
 import LeanKernel.Surf
 namespace LeanKernel
 
-/-- A small whole number as a float. (`Nat.toFloat` reads `2 ^ 53` from its digits each time.) -/
-@[inline] def _root_.Nat.real (n : Nat) : Float := n.toUInt64.toFloat
-
-namespace FloatConst
-@[inline] scoped instance (priority := high) smallWhole {n : Nat} : OfNat Float n := ⟨n.real⟩
-/-- Decimals here are floats, made when this is compiled: else each is worked out from whole
-numbers of any size every time it is come to. -/
-scoped macro_rules
-  | `($n:scientific) => do
-    let some (m, neg, e) := n.raw.isScientificLit? | Lean.Macro.throwUnsupported
-    let bits := (Float.ofScientific m neg e).toBits.toNat
-    `((Float.ofBits $(Lean.quote bits) : Float))
-end FloatConst
-
 open scoped FloatConst
 
 /-! ### Numbers -/
 
-def Rat.float (q : Rat) : Float :=
-  -- (Cut to 120 bits, as a float may not hold the whole of either part.)
-  let cut := fun (n : Nat) => let k := n.log2; if k ≤ 120 then (n.toFloat, (0 : Int)) else ((n >>> (k - 120)).toFloat, (k - 120 : Int))
-  let (n, i) := cut q.num.natAbs
-  let (d, j) := cut q.den
-  let x := (n / d).scaleB (i - j)
-  if q.num < 0 then -x else x
-
+/-- To the last bit or two, also where its terms all but cancel: where they do, they are summed as whole numbers. -/
 def Surd.float (x : Surd) : Float :=
-  x.terms.foldl (fun acc (n, q) => acc + Rat.float q * n.toFloat.sqrt) 0
+  let (sum, size) := x.terms.foldl (fun ((s, m) : Float × Float) (n, q) =>
+    let t := rootFloat n q; (s + t, m + t.abs)) (0, 0)
+  if size.isFinite && 2 * sum.abs ≥ size then sum else
+    let (m, p) := x.scaled
+    let (a, k) := m.natAbs.cut
+    let a := a.scaleB (k - p)
+    if m < 0 then -a else a
 
 /-- The very number a float is. -/
 def floatRat (x : Float) : Rat :=
@@ -137,9 +122,17 @@ def Held.poly {α : Type} [Arith α] (of : Float → α) (s : Held) (p : V3 α) 
 def Held.at_ (s : Held) (p : F3) : Float := s.poly (α := Float) id p
 
 def Held.grad (s : Held) (p : F3) : F3 :=
-  let o : F3 := ⟨0, 0, 0⟩
-  let of := fun (d : F3) => (s.poly (α := JetF) (fun c => ⟨c, 0, 0⟩) (alongF p d o)).c1
-  ⟨of ⟨1, 0, 0⟩, of ⟨0, 1, 0⟩, of ⟨0, 0, 1⟩⟩
+  match s with
+  | .flat n _ => n
+  | .round c a k _ => let w := p - c; (w - a.smul (k * a.dot w)).smul 2
+  | .ring c a e f k =>
+    let w := p - c
+    w.smul (4 * (w.dot w + e)) - (w - a.smul (k * a.dot w)).smul (2 * f)
+  | .quad c a j k q _ => let w := p - c; w.smul 2 - a.smul (j * (2 * k * (j * a.dot w) + q))
+  | .axes c u v t i j k saddle =>
+    let w := p - c
+    let x := i * u.dot w; let y := j * v.dot w; let z := k * t.dot w
+    if saddle then t.smul k - (v.smul (x * j) + u.smul (y * i)) else (u.smul (x * i) + v.smul (y * j) + t.smul (z * k)).smul 2
 
 /-- About how far a point is from a surface, above zero out of it. -/
 def Held.away (s : Held) (p : F3) : Float :=

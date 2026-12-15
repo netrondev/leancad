@@ -6,6 +6,39 @@ the kernel has a tolerance.
 -/
 namespace LeanKernel
 
+/-- A small whole number as a float. (`Nat.toFloat` reads `2 ^ 53` from its digits each time.) -/
+@[inline] def _root_.Nat.real (n : Nat) : Float := n.toUInt64.toFloat
+
+namespace FloatConst
+@[inline] scoped instance (priority := high) smallWhole {n : Nat} : OfNat Float n := ⟨n.real⟩
+/-- Decimals here are floats, made when this is compiled: else each is worked out from whole
+numbers of any size every time it is come to. -/
+scoped macro_rules
+  | `($n:scientific) => do
+    let some (m, neg, e) := n.raw.isScientificLit? | Lean.Macro.throwUnsupported
+    let bits := (Float.ofScientific m neg e).toBits.toNat
+    `((Float.ofBits $(Lean.quote bits) : Float))
+end FloatConst
+
+open scoped FloatConst
+
+/-- A whole number as a float times a power of two: by its first 63 bits, as a float holds no more. (`Nat.toFloat` goes
+bit by bit through a number of many words, and has no float for the largest.) -/
+def _root_.Nat.cut (n : Nat) : Float × Int :=
+  if n < 2 ^ 63 then (n.toUInt64.toFloat, 0) else let k := n.log2 - 62; ((n >>> k).toUInt64.toFloat, k)
+
+/-- `q √n` in floats, off by five roundings at the most. -/
+def rootFloat (n : Nat) (q : Rat) : Float :=
+  let (a, i) := q.num.natAbs.cut; let (b, j) := q.den.cut
+  let x := if n = 1 then (a / b).scaleB (i - j) else
+    let (m, k) := n.cut
+    let (m, k) := if k % 2 = 0 then (m, k) else (2 * m, k - 1)
+    (a / b * m.sqrt).scaleB (i - j + k / 2)
+  if q.num < 0 then -x else x
+
+/-- The float nearest a rational, or one or two beside it. -/
+def Rat.float (q : Rat) : Float := rootFloat 1 q
+
 /-- A sum of `q * √n` over its pairs `(n, q)`: `n` rising and square-free, no `q` zero. -/
 structure Surd where
   terms : List (Nat × Rat)
@@ -25,7 +58,15 @@ def isqrtBits (n : Nat) : Nat → Nat → Nat
     let t := r + 2 ^ k
     isqrtBits n k (if t * t ≤ n then t else r)
 
-def isqrt (n : Nat) : Nat := isqrtBits n (n.log2 / 2 + 1) 0
+/-- The root of a whole number, rounded down, from one above it, by Newton's way: each is nearer till it is there. -/
+def rootFrom (n : Nat) : Nat → Nat → Nat
+  | 0, _ => isqrtBits n (n.log2 / 2 + 1) 0
+  | fuel + 1, r => let t := (r + n / r) / 2; if t < r then rootFrom n fuel t else r
+
+/-- `isqrt` as it is worked out: each of Newton's steps tells twice as many bits. -/
+def isqrtFast (n : Nat) : Nat := if n = 0 then 0 else rootFrom n (n.log2.log2 + 8) (2 ^ (n.log2 / 2 + 1))
+
+@[implemented_by isqrtFast] def isqrt (n : Nat) : Nat := isqrtBits n (n.log2 / 2 + 1) 0
 
 /-- One more term in a sum, put in its place by its root. -/
 def put (n : Nat) (q : Rat) : List (Nat × Rat) → List (Nat × Rat)
@@ -134,31 +175,51 @@ def signIn : Nat → Surd → Int
       if sb = 0 then sa else if sa = 0 then sb else if sa = sb then sa
       else sa * signIn fuel (a * a - ofRat p * b * b)
 
-/-- The root of a whole number, rounded down, from one above it, by Newton's way: each is nearer till it is there. -/
-def rootFrom (n : Nat) : Nat → Nat → Nat
-  | 0, r => isqrtBits n (n.log2 / 2 + 1) 0 + 0 * r
-  | fuel + 1, r => let t := (r + n / r) / 2; if t < r then rootFrom n fuel t else r
-
 /-- `|q| √n · 2^p` rounded down twice: less than two below it. -/
 def about (p : Int) (n : Nat) (q : Rat) : Nat :=
   let top := q.num.natAbs * q.num.natAbs * n; let low := q.den * q.den
   let w := if p ≥ 0 then (top <<< (2 * p.toNat)) / low else top / (low <<< (2 * (-p).toNat))
   rootFrom w 40 (2 ^ (w.log2 / 2 + 1))
 
-/-- The sign where it can be told from each term as near as `bits` bits of the largest: none where they
-come too near to nothing for that. -/
-def signBy (bits : Nat) (x : Surd) : Option Int :=
+/-- The sum in whole `2^-p`, each term to `bits` bits of the largest: off by less than two for each of them. -/
+def sumBy (bits : Nat) (x : Surd) : Int × Int :=
   let size := fun (t : Nat × Rat) => ((t.2.num.natAbs.log2 * 2 + t.1.log2 : Nat) : Int) - 2 * (t.2.den.log2 : Int)
   let most := x.terms.foldl (fun m t => max m (size t)) (match x.terms with | t :: _ => size t | [] => 0)
   let p := (bits : Int) - most / 2
-  let sum : Int := x.terms.foldl (fun s t => let a : Int := about p t.1 t.2; if t.2.num < 0 then s - a else s + a) 0
+  (x.terms.foldl (fun s t => let a : Int := about p t.1 t.2; if t.2.num < 0 then s - a else s + a) 0, p)
+
+/-- The sign where it can be told from each term as near as `bits` bits of the largest: none where they
+come too near to nothing for that. -/
+def signBy (bits : Nat) (x : Surd) : Option Int :=
+  let (sum, _) := sumBy bits x
   if sum.natAbs < 2 * x.terms.length then none else some (if sum < 0 then -1 else 1)
 
-def sign (x : Surd) : Int :=
+/-- Whole `2^-p` nearest it, to at least 60 bits of its own however much of its terms cancels: more are asked for until
+so many are left. (Nothing where 4000 leave none: a sum that is zero, though not written so.) -/
+def scaled (x : Surd) : Int × Int :=
+  ([64, 128, 256, 1000, 4000].findSome? fun bits =>
+    let (sum, p) := sumBy bits x
+    if sum.natAbs ≥ 2 ^ 60 * x.terms.length then some (sum, p) else none).getD (0, 0)
+
+def signExact (x : Surd) : Int :=
   match x.terms with
   | [] => 0
   | [t] => if t.2.num < 0 then -1 else if t.2.num = 0 || t.1 = 0 then 0 else 1
   | _ => ((signBy 60 x).orElse fun _ => signBy 240 x).getD (signIn 64 x)
+
+/-- `sign` as it is worked out: in floats where they tell it. A term is made by five roundings at the most and the
+whole by one more for each, all of `2^-53` of no more than the sum of the sizes: clear of twice that, the sign is
+sure. (Sizes that overflow or come near to underflow tell nothing.) -/
+def signFast (x : Surd) : Int :=
+  match x.terms with
+  | [] | [_] => signExact x
+  | l =>
+    let (sum, size) := l.foldl (fun ((s, m) : Float × Float) (n, q) =>
+      let t := rootFloat n q; (s + t, m + t.abs)) (0, 0)
+    if size.isFinite && size > 1e-200 && sum.abs > (2 * (l.length + 5)).real * size * 1.1102230246251565e-16
+    then (if sum < 0 then -1 else 1) else signExact x
+
+@[implemented_by signFast] def sign (x : Surd) : Int := signExact x
 
 def lt (a b : Surd) : Bool := sign (a - b) < 0
 def le (a b : Surd) : Bool := sign (a - b) ≤ 0
@@ -181,11 +242,37 @@ def invIn : Nat → Surd → Surd
 def inv (x : Surd) : Surd := invIn 64 x
 instance : Div Surd := ⟨fun a b => a * inv b⟩
 
+/-- The primes that `rootParts` finds squares of, in lots whose product fits a word, each with that product. -/
+def primeLots : Array (Nat × Array Nat) := Id.run do
+  let mut sieve := Array.replicate 20002 true
+  let mut lots : Array (Nat × Array Nat) := #[]
+  for p in [2:20002] do
+    if sieve[p]! then
+      for k in [p:20001 / p + 1] do sieve := sieve.set! (k * p) false
+      lots := match lots.back? with
+        | some (m, l) => if m * p < 2 ^ 62 then lots.pop.push (m * p, l.push p) else lots.push (p, #[p])
+        | none => #[(p, #[p])]
+  return lots
+
+/-- `rootParts` as it is worked out: only by primes, and by what is left over by many of them at once. -/
+def rootPartsFast (n : Nat) : Option (Nat × Nat) := Id.run do
+  let whole := fun (s k m : Nat) => let r := isqrt m; some (if r * r = m then (s * r, k) else (s, k * m))
+  if n = 0 then return some (0, 1)
+  let mut (s, k, m) := (1, 1, n)
+  for (lot, primes) in primeLots do
+    let left := m % lot
+    for p in primes do
+      if left % p = 0 then
+        let (rest, many) := stripped p m
+        if many > 0 then s := s * p ^ (many / 2); k := k * p ^ (many % 2); m := rest
+    if primes.back! ^ 3 > m then return whole s k m
+  return whole s k m
+
 /-- The root of a whole number as `s √m`, `m` square-free; none where that would take more
 divisors than are tried. What is left once no divisor up to its cube root is in it is a prime,
 two primes, or one prime's square. Where that is not reached what is left stays whole, its own
 root where it has one: signs do not want it free of squares. -/
-def rootParts (n : Nat) : Option (Nat × Nat) :=
+@[implemented_by rootPartsFast] def rootParts (n : Nat) : Option (Nat × Nat) :=
   let r := isqrt n
   if r * r = n then some (r, 1)
   else

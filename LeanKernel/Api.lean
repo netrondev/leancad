@@ -4,6 +4,7 @@ in frames from numbers as they are written, edges and faces named by points, and
 whether leancad lacks the function, the input is at fault, or it could not be carried out.
 -/
 import LeanKernel.Edit
+import LeanKernel.Sure
 namespace LeanKernel.Api
 open LeanKernel Solid
 
@@ -462,16 +463,18 @@ def draft (s : Solid) (faces : List P3) (origin : P3) (pull : R3) (angle : Rat) 
 /-- The measures of a solid's boundary, as its STEP file has it. -/
 def measure (b : Brep) : Out Report := lift b.measure
 
-/-- Where each point lies: `in` and `out` by the recipe itself, `on` within `ε` of a face. -/
+/-- Where each point lies: `on` where a face's surface is within `ε` (10⁻⁷ mm) and the solid is on one side of it
+there and not on the other, as far off again; else `in` or `out` by the recipe itself. -/
 def classify (s : Solid) (b : Brep) (points : List P3) : List String :=
-  let faces := faceSurfaces b
+  let holds := s.judge
+  let faces := (faceSurfaces b).map fun (f, _) => (f.held, f.held.away)
+  let ε : Float := 1e-7
   points.map fun p =>
     let q := P3.float p
-    let inside := s.holds p
-    if inside && faces.any fun (f, _) => surfDistance f q ≤ 1e-7 then
-      -- (On a face's surface within the solid's closure: on its boundary if just beside it is out.)
-      "on"
-    else if inside then "in" else "out"
+    let on := faces.any fun (f, away) => (away q).abs ≤ ε &&
+      let n := (F3.unit (f.grad q)).smul (2 * ε)
+      holds (F3.exact (q + n)) != holds (F3.exact (q - n))
+    if on then "on" else if holds p then "in" else "out"
 
 /-- What leancad's checker finds wrong with a boundary. -/
 def check (b : Brep) : List String :=

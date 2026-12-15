@@ -6,8 +6,11 @@ lies on. The volume is a third of the integral of `x · n`: about a point `c` of
 own (a plane's point, an axis, a centre, an apex) that is `c` times the vector area and, as
 `(x - c) · n` is the same all over, a known multiple of the area. Each area comes from the
 edges too: Green's theorem on a cylinder and a cone, Gauss and Bonnet's on a ball.
+
+A face whose edges have no closed form, or whose measures are none, has them in floating point
+(`Near.lean`), and the report says so.
 -/
-import LeanKernel.Brep
+import LeanKernel.Near
 namespace LeanKernel
 
 /-- An edge as one face goes along it. -/
@@ -272,7 +275,8 @@ def ringSpans (f : Face) : Res (List Span) := do
       | _ => ((1, 0), true))
   else throw "a torus's face between circles of two kinds is not measured"
 
-def measure (f : Face) : Res Part := do
+/-- What a face comes to in closed form, or why it has none. -/
+def exact (f : Face) : Res Part := do
   if f.loops.any fun l => l.any fun e => match e.edge.curve with | .traced _ => true | _ => false then
     throw "a face with a traced edge is not measured"
   let all := f.loops.flatten
@@ -394,6 +398,18 @@ def measure (f : Face) : Res Part := do
       let area := ring * Val.sum (spans.map fun s => Coedge.angle s.start s.stop)
       return ⟨vector, area, signed f.out (Val.ofSurd (Surd.ofRat (3 / 2) * r) * area), c, spans.length⟩
 
+/-- What a face comes to, in closed form where it has one; and whether any of it is known only nearly. -/
+def measure (f : Face) : Res (Part × Bool) := do
+  let real := fun (x : Float) => Val.ofSurd (Surd.ofRat (floatRat x))
+  let near := fun (_ : Unit) => f.surf.near f.out (f.loops.map fun l => l.map fun c => (c.edge, c.fwd))
+  match f.exact with
+  | .ok p => return if p.area.isSome then (p, false) else match near () with
+    | .ok (_, area, _) => ({ p with area := some (real area) }, true)
+    | .error _ => (p, false)
+  | .error why =>
+    let (v, area, about, parts) ← (near ()).mapError fun _ => why
+    return (⟨⟨real v.x, real v.y, real v.z⟩, some (real area), real about, f.surf.centre, parts⟩, true)
+
 end Face
 
 structure Report where
@@ -404,17 +420,20 @@ structure Report where
   edges : Nat
   vertices : Nat
   closed : Bool
+  /-- Whether a face's measures are known only nearly, from floating point. -/
+  near : Bool
 
 def Brep.measure (b : Brep) : Res Report := do
   let faces ← b.faces
-  let parts ← faces.mapM fun f => do return (f.surf.kind, ← f.measure)
+  let found ← faces.mapM fun f => do return (f.surf.kind, ← f.measure)
+  let parts := found.map fun (k, p, _) => (k, p)
   let third := fun (p : Face.Part) =>
     Val.ofSurd (Surd.ofRat (1 / 3)) * ((V3.of p.centre).dot p.vector + p.about)
   let kinds := ["plane", "cylinder", "cone", "sphere", "torus", "quadric", "elliptic cylinder", "ellipsoid"].filterMap fun k =>
     let n : Int := (parts.filter (·.1 = k)).foldl (fun n p => n + p.2.parts) 0
     if n = 0 then none else some (k, n)
   return ⟨Val.sum (parts.map fun p => third p.2), (parts.mapM fun (p : String × Face.Part) => p.2.area).map Val.sum, kinds,
-    b.edges.length, (b.vertices faces).length, b.closed⟩
+    b.edges.length, (b.vertices faces).length, b.closed, found.any (·.2.2)⟩
 
 /-- A recipe's measures. -/
 def Solid.report (s : Solid) : Res Report := do (← Brep.make s).measure
