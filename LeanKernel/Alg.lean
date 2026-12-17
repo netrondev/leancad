@@ -212,6 +212,10 @@ def isolate : Nat → Poly → List (Poly × List Iv) → Rat → Rat → Option
       | some l, some r => some (l ++ (if hit then [⟨p, m, m⟩] else []) ++ r)
       | _, _ => none
 
+/-- How often `roots` may halve an interval for `p`, which has no repeated roots, with its chain `ch`: from the
+interval that holds all its roots, by Cauchy's bound, until it is narrower than their distance apart. -/
+def depth (p : Poly) (ch : List Poly) : Nat := (2 * (above (p.size / p.lead.abs) + 1)).log2 + apart p ch + 2
+
 /-- Every real root of `p` in increasing order, each once whatever its multiplicity. It is `none` for the zero
 polynomial, which vanishes everywhere. -/
 def roots (p : Poly) : Option (List Alg) :=
@@ -228,7 +232,7 @@ def roots (p : Poly) : Option (List Alg) :=
       -- By Cauchy's bound, no root's absolute value reaches the sum of the absolute values of the coefficients,
       -- divided by that of the leading one.
       let reach := above (p.size / p.lead.abs) + 1
-      isolate ((2 * reach).log2 + apart p ch + 2) p (ch.map fun q => (q, q.encl)) (-(reach : Rat)) (reach : Rat)
+      isolate (p.depth ch) p (ch.map fun q => (q, q.encl)) (-(reach : Rat)) (reach : Rat)
 
 /-- The integral of `p` from `a` to `b`. -/
 def over (p : Poly) (a b : Surd) : Surd :=

@@ -1,4 +1,5 @@
 import LeanKernel.Solid
+import LeanKernel.Fibres
 
 /-!
 # Boundary representation
@@ -692,6 +693,9 @@ def curvesOf (tab : List Surf) (rule : Rule) (a b : Surf × List Place) : Res (L
     | .error _ =>
     match places.mapM (·.box) with
     | some (box :: rest) =>
+      -- Where at no place of their crossing in the boxes the recipe depends on both surfaces, the crossing is no edge
+      -- there. That is decided exactly, and nothing is traced.
+      if noEdge tab rule (tab.findIdx (· == a.1)) (tab.findIdx (· == b.1)) (box :: rest) == some true then return []
       let arcs := traced a.1 b.1 (rest.foldl Box.join box)
       return (arcs.filter fun g => (box :: rest).any fun b => (b.meet g.box).isSome).map fun g => (.traced g, [], places)
     | _ => throw s!"{a.1.told} and {b.1.told}: {why}"
