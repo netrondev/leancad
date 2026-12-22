@@ -261,6 +261,8 @@ def handChecks : List (String × Res Solid × Val) :=
   let up := at_ 0 0 1
   let donut := ring (at_ 0 0 0) up 3 1
   let horn := ring (at_ 0 0 0) up 2 2
+  let thin := ring (at_ 0 0 0) up (-32512) 32513
+  let needle := 2 * π * (n (255 * 32513 ^ 2 - 255 ^ 3 / 3) - n (32512 * 32513 ^ 2) * (π / 2 - Val.acos (ratio 255 32513)))
   let o := p 0 0
   -- These points lie 60° to either side of `-x`, on circles of radius 10 and 5.
   let gap := fun (r s : Rat) => ((Surd.ofRat (-r / 2), Surd.ofRat (s * r / 2) * root 3) : P2)
@@ -366,7 +368,11 @@ def handChecks : List (String × Res Solid × Val) :=
    ("a cube with a side that only touches an edge, grown", (prim ([(at_ 1 0 0, 10), (at_ 0 1 0, 10), (at_ 0 0 1, 10), (at_ (-1) 0 0, 0), (at_ 0 (-1) 0, 0), (at_ 0 0 (-1), 0), (at_ 1 1 0, 20)].map
          fun (n, d) => (Surf.plane n d, false)) (some ⟨(0, 0, 0), (10, 10, 10)⟩)).sharply 1 fun _ => false, n 1728),
    ("a cone that widens", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 1 2), n 7 * π),
-   ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π)]
+   ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π),
+   -- By discs of radius `√(r² - z²) - a`, a lemon as high as `h` to either side is `2 π (h r² - h³/3 - a r² asin (h/r))`.
+   ("a lemon 255 times as high as it is wide", .ok thin, needle),
+   ("the same and a small ball in it", .ok (thin ∪ ball (at_ 0 0 0) (1 / 2)), needle),
+   ("the same and a block that touches its side", .ok (thin ∪ b 1 (-1) (-9) 2 1 9), needle + n 36)]
 
 /-- Inputs that are not valid solids, or are not supported. Each must be refused, with no value given for it. -/
 def refusals : List (String × Res Solid) :=

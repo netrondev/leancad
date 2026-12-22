@@ -711,9 +711,14 @@ def wholeAt (surfs : List Surf) (rule : Rule) (i : Nat) (s : Surf) : Res (Option
     | .torus c a R r => do
       let g ← Curve.mkCircle c a 1
       let k := (← rootOf "a torus's axis" (a.dot a)).inv
+      -- A lemon keeps only those points of its circle whose angle from the outermost one has the tangent of its half
+      -- squared below `far`. Since `far < 1` there, `far` itself is such a tangent, however thin the lemon is.
+      let far := if R.sign < 0 then (r + R) / (r - R) else 1
       pure ((spots 2 ++ spots 64).filterMap fun (x, y) =>
-        let rho := R + r * x
-        if rho.sign > 0 then some (c + (g.point (.turn x y) - c).smul rho + a.smul (k * r * y)) else none)
+        let t := far * y
+        let d := (1 + t * t).inv
+        let rho := R + r * (1 - t * t) * d
+        if rho.sign > 0 then some (c + (g.point (.turn x y) - c).smul rho + a.smul (k * r * (2 * t) * d)) else none)
     | .egg c u v w =>
       let l : List (Rat × Rat × Rat) := [(3/5, 4/5, 0), (2/3, 2/3, 1/3), (-2/7, 3/7, 6/7), (1/9, -4/9, 8/9), (-6/11, -2/11, -9/11), (2/15, 14/15, -1/3)]
       pure (l.map fun (x, y, z) => c + u.smul (Surd.ofRat x) + v.smul (Surd.ofRat y) + w.smul (Surd.ofRat z))
