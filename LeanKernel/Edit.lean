@@ -85,7 +85,10 @@ def Bevel.ends (b : Bevel) (p : P2) (s t : Side) : Res (P2 × P2) := do
 
 /-- `touching p s t r convex` is the disc of radius `r` tangent to both sides near the edge, given by its centre and
 its two points of tangency. The disc is inside the solid where the edge is convex, and outside it otherwise. Each side
-runs through the edge `p`, or through `ps` and `pt`, where the disc has rolled on past the edge's faces. -/
+runs through the edge `p`, or through `ps` and `pt`, where the disc has rolled on past the edge's faces. Of two
+centres, it keeps those whose disc touches each side at or past where the side starts, and refuses where neither does.
+Where a side is a turn the disc rides, a circle of no radius about where the side starts, the disc keeps off the face
+beyond the turn. -/
 def touching (p : P2) (s t : Side) (r : Surd) (convex : Bool) (ps : P2 := p) (pt : P2 := p) : Res (P2 × P2 × P2) := do
   let k := if convex then -r else r
   -- We offset each side by `k` along its outward normal, which gives a line `n · x = d` or a circle.
@@ -115,6 +118,19 @@ def touching (p : P2) (s t : Side) (r : Surd) (convex : Bool) (ps : P2 := p) (pt
     | (some c, _, rr), (some c', _, rr') =>
       let n := (2 * (c'.1 - c.1), 2 * (c'.2 - c.2))
       onCircle n (dot2 c' c' - dot2 c c + rr * rr - rr' * rr') c rr
+  -- Where the disc rides a turn there are two centres, mirror images of each other, and the nearer to the edge may be
+  -- the one whose disc touches the other side behind where that side starts, off its face, or reaches over the face
+  -- beyond the turn. One place is left to `Corner.rolled`, which tells which side then rides its turn.
+  let onward := fun (o : P2) (s : Side) (q : P2) => match s.centre with
+    | none => let x := add2 o s.out (-k); decide ((dot2 (x.1 - q.1, x.2 - q.2) s.into).sign ≥ 0)
+    | some c => if q == c then decide ((dot2 (o.1 - q.1, o.2 - q.2) s.into).sign ≤ 0)
+      else decide ((dot2 (o.1 - c.1, o.2 - c.2) s.into).sign ≥ 0)
+  let places ← match places with
+    | [o] => pure [o]
+    | _ =>
+      let kept := places.filter fun o => onward o s ps && onward o t pt
+      if kept.isEmpty then throw s!"a round of {r} that touches a face's surface only off the face"
+      pure kept
   let far := fun (q : P2) => dot2 (q.1 - p.1, q.2 - p.2) (q.1 - p.1, q.2 - p.2)
   -- Where there is a choice, the centre is ahead of the edge.
   let way := (s.into.1 + t.into.1, s.into.2 + t.into.2)
@@ -663,10 +679,11 @@ def Corner.past (c : Corner) (b : Brep) (u : Use) (from_ : P2) (s : Side) (x : P
 as far as it must: its centre, its two points of tangency, each side's faces past the edge's own, by where they start,
 and whether each side ran on past its face instead. Where the boundary turns at the face's end the other way from the
 corner, as at a step, the disc rolls onto the next face if it touches that face beyond the turn, and otherwise rides
-the turn itself, a circle of no radius. Where the face ends smoothly in a round that turns the same way, the disc
-keeps to the surface the face lies on, as if the face ran on, and the solid is cut back by both rounds. Each face it
-rolls onto starts further from the edge at one of the boundary's edges, so there are no more steps than twice the
-edges. -/
+the turn itself, a circle of no radius. A side that rides a turn comes back onto the face before it, and stays there,
+where the disc, as the other side moves on, reaches that face short of the turn. Where the face ends smoothly in a round
+that turns the same way, the disc keeps to the surface the face lies on, as if the face ran on, and the solid is cut
+back by both rounds. Each face it rolls onto starts further from the edge at one of the boundary's edges, so there are
+no more steps than twice the edges. -/
 def Corner.rolled (c : Corner) (b : Brep) (r : Surd) :
     Res (P2 × P2 × P2 × List (P2 × Side) × List (P2 × Side) × Bool × Bool) :=
   go (2 * b.edges.length) ([], false, false) ([], false, false)
@@ -685,8 +702,20 @@ where
         | none => v
       let fresh := fun (v : List (P2 × Use × Side)) (held : Bool) => !held && !v.isEmpty
       let behind := fun (v : List (P2 × Use × Side)) (x : P2) => match v.getLast? with
-        | some (q, _, s) => (dot2 (x.1 - q.1, x.2 - q.2) s.into).sign < 0
+        | some (q, _, s) => decide ((dot2 (x.1 - q.1, x.2 - q.2) s.into).sign < 0)
         | none => false
+      -- A side that rides a turn comes back onto the face before it where the disc reaches that face short of the turn:
+      -- the centre then lies behind the turn along the way that face runs there.
+      let short := fun (v : List (P2 × Use × Side)) (first : P2 × Side) (o : P2) => match v.reverse with
+        | (q, _, s) :: rest => s.centre == some q &&
+          let (f, s') : P2 × Side := (rest.head?.map fun ((f, _, s) : P2 × Use × Side) => (f, s)).getD first
+          let way : P2 := match s'.centre with
+            | none => s'.into
+            | some m =>
+              let (w, w') := ((f.1 - m.1, f.2 - m.2), (q.1 - m.1, q.2 - m.2))
+              if (w.1 * s'.into.2 - w.2 * s'.into.1).sign > 0 then (-w'.2, w'.1) else (w'.2, -w'.1)
+          (dot2 (o.1 - q.1, o.2 - q.2) way).sign < 0
+        | [] => false
       match fuel with
       | 0 => throw "a round that rolls on past more faces than there are edges"
       | fuel + 1 =>
@@ -696,7 +725,9 @@ where
         else if fresh vb hb then go fuel (va, ra, ha) (rest vb, rb, true)
         else throw e
       | .ok (o, x, y) =>
-        if fresh va ha && behind va x then go fuel (rest va, ra, true) (vb, rb, hb)
+        if short va (c.at_, c.first) o then go fuel (va.dropLast, ra, true) (vb, rb, hb)
+        else if short vb (c.at_, c.second) o then go fuel (va, ra, ha) (vb.dropLast, rb, true)
+        else if fresh va ha && behind va x then go fuel (rest va, ra, true) (vb, rb, hb)
         else if fresh vb hb && behind vb y then go fuel (va, ra, ha) (rest vb, rb, true)
         else
           let a ← if ha then pure none else c.past b ua pa sa x
