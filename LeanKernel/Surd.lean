@@ -502,9 +502,13 @@ def parts : Surd → List ((Nat × List Surd) × Rat)
   | flat x => x.terms.map fun (n, q) => ((n, []), q)
   | ext a b r => a.parts ++ b.parts.map fun ((n, l), q) => ((n, r :: l), q)
 
+/-- A number as a sum of its `parts`. A part that is nothing is left out, so that a number with one part is written as
+one term, which can be negated or multiplied as it stands. -/
 def toString : Surd → String
   | flat x => x.toString
-  | ext a b r => s!"{a.toString} + ({b.toString})·√({r.toString})"
+  | ext a b r =>
+    let root := s!"({b.toString})·√({r.toString})"
+    if b.parts.isEmpty then a.toString else if a.parts.isEmpty then root else s!"{a.toString} + {root}"
 
 instance : ToString Surd := ⟨toString⟩
 

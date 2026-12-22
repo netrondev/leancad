@@ -214,6 +214,71 @@ def zeroChecks : List (String × Bool) :=
    ("two relations in long parts", (long * (acos (ratio 7 25) + 2 * acos (ratio 3 5) - Val.pi) + 2 * acos (ratio 1 3) + acos (ratio 7 9) - Val.pi).isZero),
    ("and not where one is all but so", !(long * (acos (ratio 7 25) + 2 * acos (ratio 3 5) - Val.pi) + 2 * acos (ratio 1 3) + acos (Surd.ofRat (7 / 9 + mkRat 1 (10 ^ 60))) - Val.pi).isZero)]
 
+mutual
+/-- Reads a sum as it is written, by the usual order of operations, and gives an enclosure of it and what follows. -/
+partial def readSum (l : List Char) : Option (Iv × List Char) := do
+  let (x, l) ← readProduct l
+  let rec more (x : Iv) (l : List Char) : Option (Iv × List Char) := match l with
+    | ' ' :: '+' :: ' ' :: l => do let (y, l) ← readProduct l; more (x + y) l
+    | ' ' :: '-' :: ' ' :: l => do let (y, l) ← readProduct l; more (x - y) l
+    | l => some (x, l)
+  more x l
+
+/-- Reads factors with a dot between them, and a minus sign before the first. -/
+partial def readProduct (l : List Char) : Option (Iv × List Char) := do
+  if let '-' :: l := l then
+    let (x, l) ← readProduct l
+    return (-x, l)
+  let (x, l) ← readFactor l
+  if let '·' :: l := l then
+    let (y, l) ← readProduct l
+    return (x * y, l)
+  return (x, l)
+
+/-- Reads a fraction, a root, a power of `π`, an arc cosine or something in brackets. -/
+partial def readFactor (l : List Char) : Option (Iv × List Char) := do
+  let inside := fun (l : List Char) => do
+    let (x, ')' :: l) ← readSum l | none
+    return (x, l)
+  let digits := fun (l : List Char) => do
+    let d := l.takeWhile Char.isDigit
+    return (← (String.ofList d).toNat?, l.drop d.length)
+  match l with
+  | 'a' :: 'c' :: 'o' :: 's' :: 'h' :: '(' :: l => do let (x, l) ← inside l; return (Iv.acosh x, l)
+  | 'a' :: 'c' :: 'o' :: 's' :: '(' :: l => do let (x, l) ← inside l; return (Iv.acos x, l)
+  | '√' :: '(' :: l => do let (x, l) ← inside l; return (Iv.sqrtOfSquare x, l)
+  | '√' :: l => do let (n, l) ← digits l; return (Iv.sqrtOfSquare (Iv.ofRat n), l)
+  | '(' :: l => inside l
+  | 'π' :: '^' :: l => do
+    let (n, l) ← digits l
+    return ((List.range n).foldl (fun x _ => x * Iv.pi) (Iv.ofRat 1), l)
+  | 'π' :: l => some (Iv.pi, l)
+  | l => do
+    let (n, l) ← digits l
+    if let '/' :: l := l then
+      let (d, l) ← digits l
+      return (Iv.ofRat (mkRat n d), l)
+    return (Iv.ofRat n, l)
+end
+
+/-- Whether the text of a measure, read back, is the measure, to twenty places. -/
+def readsBack (v : Val) : Bool := match readSum v.toString.toList with
+  | some (x, []) => let y := v.enclose
+    x.lo ≤ y.hi && y.lo ≤ x.hi && x.hi - x.lo < mkRat 1 (10 ^ 20) && y.hi - y.lo < mkRat 1 (10 ^ 20)
+  | _ => false
+
+/-- Measures with coefficients of one part and of several, flat and nested, of either sign, before each kind of factor
+and in each place of a sum. -/
+def written : List Val :=
+  let deep := ([2 + root 2, 5 - root 5, 3 + root 2 + root 13].filterMap Surd.root?)
+  let deep := deep ++ (deep.map (1 + ·)).filterMap Surd.root?
+  let coefficients := deep.flatMap fun r => [0, 27, -(root 3), root 3 - 2, root 2 * root 3].flatMap fun a =>
+    [1, -1, ratio (-1) 2, root 7, -(root 7), 1 - root 7].map fun b => a + b * r
+  let factors := [1, Val.pi, Val.pi * Val.pi, Val.acos (ratio 1 3), Val.acosh 2, Val.pi * Val.acos (root 2 / 3)]
+  ([1, -1, ratio 2 3, root 2, 1 - root 2] ++ coefficients).flatMap fun c => factors.flatMap fun x =>
+    let v := Val.ofSurd c * x
+    [v, Val.ofSurd 27 - v, v + Val.acos (ratio 1 5)]
+
 /-- Exact numbers that are equal, however they were computed. -/
 def surdChecks : List (String × Bool) :=
   -- Each prime is larger than the divisors tried when looking for square factors.
@@ -221,7 +286,12 @@ def surdChecks : List (String × Bool) :=
   let large := Surd.sqrtRat (p * p * q : Nat)
   let x := root 2 + root 13
   let deep := (3 + x).root?.getD 0
-  [("√(p² q) √q = p q", (large * root q - Surd.ofRat (p * q : Nat)).isZero && large * root q == Surd.ofRat (p * q : Nat)),
+  [("a measure's text, read back, is the measure", written.all readsBack),
+   ("a coefficient of one nested root is one term after a minus sign, and alone",
+     let v := Val.ofSurd (ratio 1 2 * (2 + root 2).root?.getD 0)
+     (Val.ofSurd 27 - v * Val.pi).toString == "27 - (1/2)·√(2 + √2)·π" && (-v).toString == "-(1/2)·√(2 + √2)"),
+   ("a number whose root has no coefficient is written without it", (Surd.ext 3 0 2).toString == "3"),
+   ("√(p² q) √q = p q", (large * root q - Surd.ofRat (p * q : Nat)).isZero && large * root q == Surd.ofRat (p * q : Nat)),
    ("and over √q, p", large / root q == Surd.ofRat p),
    ("a root of a root, squared", deep * deep == 3 + x && (deep * deep - 3 - x).isZero),
    ("and one over it", (deep * deep.inv - 1).isZero),
