@@ -1125,8 +1125,11 @@ def measure (f : Face) : Res Part := do
     let d := s * (if long then c' else a)
     let off ← rootOf "a spheroid's focus" (a * a - c' * c').abs
     let part := if long then Val.acosh (c' / a) else Val.acos (c' / a)
-    let mean := Val.ofSurd (2 * c') * Val.pi + Val.ofSurd (2 * a * a / off) * Val.pi * part
-    let own := Val.ofSurd (2 * a * a) * Val.pi + Val.ofSurd (2 * a * c' * c' / off) * Val.pi * (if long then Val.acos (a / c') else Val.acosh (a / c'))
+    -- A spheroid whose foci coincide is a ball, with area `4 π a²` and `M = 4 π a`.
+    let mean := if off.isZero then Val.ofSurd (4 * a) * Val.pi else
+      Val.ofSurd (2 * c') * Val.pi + Val.ofSurd (2 * a * a / off) * Val.pi * part
+    let own := if off.isZero then Val.ofSurd (4 * a * a) * Val.pi else
+      Val.ofSurd (2 * a * a) * Val.pi + Val.ofSurd (2 * a * c' * c' / off) * Val.pi * (if long then Val.acos (a / c') else Val.acosh (a / c'))
     let area := own + Val.ofSurd (2 * d) * mean + Val.ofSurd (4 * d * d) * Val.pi
     let volume := Val.ofSurd (4 * a * a * c' / 3) * Val.pi + Val.ofSurd d * own + Val.ofSurd (d * d) * mean + Val.ofSurd (4 * d * d * d / 3) * Val.pi
     return ⟨vector, some area, signed f.out (3 * volume), c, 1⟩
