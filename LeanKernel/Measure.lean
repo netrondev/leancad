@@ -846,7 +846,9 @@ def ruled (f : Face) (c u v w : P3) : Res (Val × Val) := do
     -- We compute `∫∫ x y` side by side, since along each side either `x` or `y` is constant.
     return ((← upTo q) - (← upTo p), x * x * (b.2 + a.2) * y / 16)
   let third := Surd.ofRat (1 / 3)
-  return (signed f.out (Val.ofSurd (third / (det * up)) * Val.sum (edges.map (·.1))), signed f.out (Val.ofSurd (-det * (edges.map (·.2)).foldl (· + ·) 0)))
+  -- The loops of a face turned over run the other way round, so both sums change their sign. So does the second
+  -- integral, but the area must not.
+  return (signed f.out (Val.ofSurd (third / (det * up)) * Val.sum (edges.map (·.1))), Val.ofSurd (-det * (edges.map (·.2)).foldl (· + ·) 0))
 
 def measure (f : Face) : Res Part := do
   let crossings ← f.loops.mapM runs
@@ -1164,7 +1166,8 @@ def measure (f : Face) : Res Part := do
       let up : Surd := if (a.k.dot w).sign > 0 then 1 else -1
       let high := v.plain - Val.ofSurd ((c - a.c).dot a.k) * v.turn
       return (Val.ofSurd (up * (s2 * s - 1) / (3 * k2)) * v.turn, Val.ofSurd (-(a.e.dot a.e) / 4) * high)
-    return ⟨vector, signed f.out (Val.sum (parts.map (·.1))), signed f.out (Val.sum (parts.map (·.2))), c, 1⟩
+    -- As in `ruled`, only the area must be the same for a face turned over.
+    return ⟨vector, signed f.out (Val.sum (parts.map (·.1))), Val.sum (parts.map (·.2)), c, 1⟩
   | .sphere c r2 =>
     let r ← rootOf "a ball's radius" r2
     let whole := Val.ofSurd (4 * r2) * Val.pi

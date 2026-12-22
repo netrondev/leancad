@@ -366,7 +366,12 @@ def handChecks : List (String × Res Solid × Val) :=
    ("a cube with a side that only touches an edge, grown", (prim ([(at_ 1 0 0, 10), (at_ 0 1 0, 10), (at_ 0 0 1, 10), (at_ (-1) 0 0, 0), (at_ 0 (-1) 0, 0), (at_ 0 0 (-1), 0), (at_ 1 1 0, 20)].map
          fun (n, d) => (Surf.plane n d, false)) (some ⟨(0, 0, 0), (10, 10, 10)⟩)).sharply 1 fun _ => false, n 1728),
    ("a cone that widens", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 1 2), n 7 * π),
-   ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π)]
+   ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π),
+   -- Over the unit square `∫∫ x y = 1/4`, and over the quarter of the unit disc in it `1/8`.
+   ("a block up to z = x y", .ok (b 0 0 (-2) 1 1 2 ∩ prim [(.saddle (at_ 0 0 0) (at_ 1 0 0) (at_ 0 1 0) up, false)] none), n (9 / 4)),
+   ("the rest of it, above z = x y", .ok (b 0 0 (-2) 1 1 2 ∩ prim [(.saddle (at_ 0 0 0) (at_ 1 0 0) (at_ 0 1 0) up, true)] none), n (7 / 4)),
+   ("a quarter of a cylinder above z = x y", .ok (sector (c 0 0 (-2) 0 0 2 1) 0 1 ∩ prim [(.saddle (at_ 0 0 0) (at_ 1 0 0) (at_ 0 1 0) up, true)] none),
+     n (1 / 2) * π - n (1 / 8))]
 
 /-- Inputs that are not valid solids, or are not supported. Each must be refused, with no value given for it. -/
 def refusals : List (String × Res Solid) :=
