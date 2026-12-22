@@ -645,29 +645,34 @@ def partsOf (f : Face) : Res (List (List (List Coedge))) := do
     let sized ← f.loops.mapM fun l => do
       let v ← l.mapM Coedge.moment
       let area := fun (v : V3 Val) => Face.signed f.out (v.dot (V3.of n))
-      return (l, (Val.sum (v.map area)).enclose)
-    let outer := sized.filter (·.2.lo > 0)
-    let holes := sized.filter (·.2.lo ≤ 0)
+      let size := Val.sum (v.map area)
+      return (l, size, ← signOf "which way a loop on a plane runs" size)
+    let outer := sized.filter (·.2.2 > 0)
+    let holes := sized.filter (·.2.2 ≤ 0)
     -- A hole belongs to the smallest outer loop that encloses it.
     let homes ← holes.mapM fun (h, _) => do
       let some p := h.head?.map fun e => e.edge.curve.point ((e.edge.ends.map (·.1)).getD (.turn 1 0)) | throw "a hole of no edges"
       let round ← outer.zipIdx.filterM fun ((o, _), _) => goesRound n o p
-      match sortBy (fun a b => a.1.2.lo < b.1.2.lo) round with
-      | (_, k) :: _ => return (k, h)
+      -- Of two that are the same size, we take the later.
+      match round with
+      | first :: rest =>
+        let (_, k) ← rest.foldlM (init := first) fun best o => do
+          return if (← signOf "which of two loops on a plane is the larger" (best.1.2.1 - o.1.2.1)) ≥ 0 then o else best
+        return (k, h)
       | [] => throw "a hole in no part of its plane"
     return outer.zipIdx.map fun ((o, _), k) => o :: (homes.filter (·.1 = k)).map (·.2)
   | .torus .. =>
     return (← f.ringSpans).map fun s => (s.first.toList ++ s.last.toList).map ([·])
   | .cyl c a _ | .cone c a _ | .quad c a .. =>
     -- We pair off the bands along the axis. A hole, which does not go round, is placed as a traced loop is.
-    let round := f.loops.filter fun l => !((Val.sum (l.map (Face.turnAbout a))).terms.isEmpty)
+    let round ← f.loops.filterM (Face.round a)
     if round.length < f.loops.length then return ← partsNear f
     -- We place each band at its mean height, signed by its direction of turn about the axis.
-    let height := fun (l : List Coedge) =>
+    let placed ← round.mapM fun l => do
       let v := (Val.sum (l.map (Face.heightTurn c a 1))).enclose
-      let t := (Val.sum (l.map (Face.turnAbout a))).enclose
-      if t.lo > 0 then v else -v
-    let l := sortBy (fun x y => (height x).hi < (height y).lo) round
+      let t ← signOf "which way a rim turns about its axis" (Val.sum (l.map (Face.turnAbout a)))
+      return (l, if t > 0 then v else -v)
+    let l := (sortBy (fun x y => x.2.hi < y.2.lo) placed).map (·.1)
     if l.length < round.length then throw "two rims of a tube at one height"
     return Brep.byTwos l
   | _ => throw s!"which part of a {f.surf.kind} a hole is in is not told"
@@ -828,7 +833,7 @@ def body (b : Brep) : W (List Nat) := do
   let found ← groups.mapM fun g => do
     let own := made.filter fun m => g.contains m.entity
     let n ← put ("CLOSED_SHELL(''," ++ refs g ++ ")")
-    return (n, (own.mapM fun (m : Made) => m.volume).map fun l => (Val.sum l).enclose, boxOf (own.filterMap (·.box)))
+    return (n, (own.mapM fun (m : Made) => m.volume).map Val.sum, boxOf (own.filterMap (·.box)))
   let holds := fun (a b : Option Box) => match a, b with
     | some a, some b => a.lo.1 ≤ b.lo.1 && a.lo.2.1 ≤ b.lo.2.1 && a.lo.2.2 ≤ b.lo.2.2 &&
         b.hi.1 ≤ a.hi.1 && b.hi.2.1 ≤ a.hi.2.1 && b.hi.2.2 ≤ a.hi.2.2
@@ -837,17 +842,26 @@ def body (b : Brep) : W (List Nat) := do
   -- simple, which means alone or not contained in any other shell's box.
   let found ← found.mapM fun (n, v, box) => do
     match v with
-    | some v => return (n, v, box)
+    | some v => return (n, some v, ← signOf "which way a shell faces" v, box)
     | none =>
       if found.any fun (m, _, b) => m ≠ n && holds b box then throw "a shell within another, of no known volume"
-      return (n, Iv.ofRat (10 ^ 30 : Nat), box)
-  let outer := found.filter fun s => s.2.1.lo > 0
-  let hollow := found.filter fun s => s.2.1.lo ≤ 0
-  -- A void belongs to the smallest solid that is larger than it and whose box contains its own.
+      return (n, none, 1, box)
+  let outer := found.filter fun s => s.2.2.1 > 0
+  let hollow := found.filter fun s => s.2.2.1 ≤ 0
+  -- `less a b` is whether the volume `a` is less than `b`, where an unknown volume is larger than any other.
+  let less := fun (a b : Option Val) => show Res Bool from match a, b with
+    | some a, some b => do return (← signOf "which of two shells is the larger" (b - a)) > 0
+    | some _, none => pure true
+    | none, _ => pure false
+  -- A void belongs to the smallest solid that is larger than it and whose box contains its own. Of two that are the
+  -- same size, we take the later.
   let homes ← hollow.mapM fun h => do
-    let fit := sortBy (fun a b => a.2.1.lo < b.2.1.lo) (outer.filter fun o => o.2.1.lo > -h.2.1.lo && holds o.2.2 h.2.2)
+    let fit ← outer.filterM fun o =>
+      if holds o.2.2.2 h.2.2.2 then less (h.2.1.map (-·)) o.2.1 else pure false
     match fit with
-    | o :: _ => return (o.1, h.1)
+    | first :: rest =>
+      let o ← rest.foldlM (init := first) fun best o => do return if ← less best.2.1 o.2.1 then best else o
+      return (o.1, h.1)
     | [] => throw "a hollow in no solid"
   outer.mapM fun o => do
     match (homes.filter (·.1 = o.1)).map (·.2) with

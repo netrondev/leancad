@@ -10,8 +10,9 @@ hyperbolic cosines for logarithms, and, where there is no closed form, the integ
 
 * `LeanKernel.Mono`: a product of a power of `π`, arc cosines and integrals.
 * `LeanKernel.Val`: an exact measure.
-* `LeanKernel.Val.enclose`: an enclosure of a measure that excludes zero.
+* `LeanKernel.Val.enclose`: an enclosure of a measure, which excludes zero where it can.
 * `LeanKernel.Val.isZero`: an exact test for zero.
+* `LeanKernel.Val.sign?`: the sign of a measure, where it is decided.
 
 ## Tags
 
@@ -93,9 +94,9 @@ def encloseTo (n : Nat) (a : Val) : Iv :=
     let p := m.swings.foldl (fun (acc : Iv) x => acc.mul (x.enclose n) n) p
     acc + m.arcs.foldl (fun (acc : Iv) x => acc.mul (if wide x then Iv.acosh (Iv.ofSurd x n) n else Iv.acos (Iv.ofSurd x n) n) n) p) (Iv.ofRat 0)
 
-/-- `a.enclose` is an enclosure of `a` that excludes zero. Callers go by its sign, and a value that is almost zero, such
-as that of a face that has shrunk almost to a point, is distinguished from zero only with more bits. If the enclosure
-still contains zero, the value is taken to be zero. -/
+/-- `a.enclose` is an enclosure of `a`, which excludes zero where it can. A value that is almost zero, such as that of a
+face that has shrunk almost to a point, is distinguished from zero only with more bits. If the enclosure still contains
+zero, it does not decide the sign of `a`: `sign?` tells a zero apart from that. -/
 def enclose (a : Val) : Iv :=
   let x := a.encloseTo Iv.bits
   if a.terms.isEmpty || !x.hasZero then x else
@@ -278,6 +279,19 @@ def toString (a : Val) : String :=
       sgn ++ String.intercalate "·" all).foldl (· ++ ·) ""
 
 instance : ToString Val := ⟨toString⟩
+
+/-- `a.sign?` is the sign of `a`, as `-1`, `0` or `1`, where it is decided: by an enclosure that excludes zero, by
+`Surd.sign`, which decides exactly the sign of a number times a power of `π` (one term with no arc cosines or
+integrals), or by `isZero`, which decides zero exactly. It is `none` where none of these decides it, as for a sum of
+such terms, or of arc cosines, that is too near zero for the bits `enclose` uses, or one that is zero in a way
+`isZero` does not see. -/
+def sign? (a : Val) : Option Int :=
+  match a.enclose.signOf with
+  | some s => some s
+  | none =>
+    match a.terms with
+    | [(⟨_, [], []⟩, c)] => some c.sign
+    | _ => if a.isZero then some 0 else none
 
 end Val
 end LeanKernel

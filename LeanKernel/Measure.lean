@@ -13,6 +13,7 @@ over the surface. Each area also comes from the edges: by **Green's theorem** on
 
 ## Main definitions
 
+* `signOf`: the sign of a measure, or a refusal where it is not decided.
 * `Brep.faces`: the faces of a boundary, each with its loops of coedges.
 * `Face.measure`: a face's vector area, its area and the integral of `(x - c) · n` over it.
 * `Brep.measure`: a boundary's volume and area, and how many faces, edges and vertices it has.
@@ -25,6 +26,22 @@ volume, area, vector area, Green's theorem, Gauss–Bonnet theorem, coedge, loop
 -/
 
 namespace LeanKernel
+
+/-- `signOf what a` is the sign of `a` (`Val.sign?`), or an error about `what` where it is not decided. -/
+def signOf (what : String) (a : Val) : Res Int :=
+  match a.sign? with
+  | some s => .ok s
+  | none => .error s!"{what} is not told"
+
+/-- `windsOf what a` is whether the angle `a`, a whole number of revolutions, is not zero. Where `Val.sign?` does
+not decide its sign, an enclosure of `a` that lies within one revolution of zero shows that it is zero, since no other
+whole number of revolutions lies there. It is an error about `what` where neither decides it. -/
+def windsOf (what : String) (a : Val) : Res Bool :=
+  match a.sign? with
+  | some s => .ok (s ≠ 0)
+  | none =>
+    let e := a.enclose
+    if -(2 * Iv.pi.lo) < e.lo && e.hi < 2 * Iv.pi.lo then .ok false else .error s!"{what} is not told"
 
 /-- An edge as traversed by one face. -/
 structure Coedge where
@@ -324,7 +341,8 @@ def turnsAbout (c a : P3) (l : List Coedge) : Res Val := do
         return if decide ((a.dot (u.cross w)).sign > 0) == e.fwd then 2 * Val.pi else -(2 * Val.pi))
 
 /-- `goesRound c a l` holds when the loop `l` winds around the axis through `c` along `a`. -/
-def goesRound (c a : P3) (l : List Coedge) : Res Bool := do return !(← turnsAbout c a l).enclose.hasZero
+def goesRound (c a : P3) (l : List Coedge) : Res Bool := do
+  windsOf "whether a loop winds about an axis" (← turnsAbout c a l)
 
 /-- The integral along the coedge `c` of the height above `o` along `a`, with respect to the turn angle about that
 axis. -/
@@ -640,7 +658,10 @@ def ballRim (r : Surd) (o k : P3) (c : Coedge) : Res Val := do
   return part + (← ballShift (r * r) o k own c.ends)
 
 /-- Whether the loop `l` winds around the axis `a`. -/
-def round (a : P3) (l : List Coedge) : Bool := !((Val.sum (l.map (turnAbout a))).terms.isEmpty)
+def round (a : P3) (l : List Coedge) : Res Bool := do
+  let turn := Val.sum (l.map (turnAbout a))
+  if turn.terms.isEmpty then return false
+  windsOf "whether a loop winds about an axis" turn
 
 /-- The number of faces on a tube. Loops that wind around the tube bound the faces in pairs, and `round` records which
 loops do. -/
@@ -782,12 +803,14 @@ def ringPatch (f : Face) (c a : P3) (len R r : Surd) : Res (Val × Val × Int) :
     if !([0, 2 * Val.pi, -(2 * Val.pi)].any fun t => (about - t).isZero) then throw "a loop on a torus does not close"
     return (sums, about)
   -- A loop that does not wind around the axis is a hole, or the whole boundary of a part.
-  let (flat, round) := loops.partition (·.2.isZero)
-  let own := flat.filter fun l => (signed f.out l.1.1).enclose.lo > 0
+  let turns ← loops.mapM fun l => signOf "whether a loop on a torus winds about its axis" l.2
+  let (flat, round) := (loops.zip turns).partition (·.2 = 0)
+  let (flat, round) := (flat.map (·.1), round.map (·.1))
+  let own ← flat.filterM fun l => do return (← signOf "which way a loop on a torus runs" (signed f.out l.1.1)) > 0
   let net := Val.sum (round.map (·.2))
   -- Whatever winds around it, with no other way to close, runs on to the axis.
-  let close ← if net.isZero then pure (0, 0) else if split then throw "a torus's face open round" else
-    let top := (net.enclose.lo > 0) = f.out
+  let close ← if net.isZero then pure (0, 0) else if split then throw "a torus's face open round" else do
+    let top := ((← signOf "which way a torus's face winds about its axis" net) > 0) = f.out
     pure (by_ net (ringTo R r (signed top (Val.acos tip.1)) (tip.1, if top then tip.2 else -tip.2)))
   let (area, about) := loops.foldl (fun x l => add x l.1) close
   let whole := by_ (4 * Val.pi) (ringTo R r (Val.acos tip.1) tip)
@@ -864,14 +887,15 @@ def measure (f : Face) : Res Part := do
     let up := fun (v : V3 Val) => signed f.out (v.dot (V3.of (n.smul len.inv)))
     let outer ← f.loops.filterM fun l => do
       let v ← l.mapM Coedge.moment
-      return (Val.sum (v.map up)).enclose.lo > 0
+      return (← signOf "which way a loop on a plane runs" (Val.sum (v.map up))) > 0
     return ⟨vector, up vector, 0, n.smul (d / n.dot n), outer.length⟩
   | .cyl c a r2 =>
     let r ← rootOf "a cylinder's radius" r2
     let len ← rootOf "a cylinder's axis" (a.dot a)
     let runs ← crossings.mapM fun (_, l) => l.mapM fun x => return (← x.about f.surf).2
     let area := signed f.out (-(Val.ofSurd r * (Val.sum (all.map (heightTurn c a len)) + Val.sum (runs.flatten.map (·.plain)))))
-    let round := (crossings.zip runs).map fun ((l, _), own) => !(Val.sum (l.map (turnAbout a) ++ own.map (·.turn))).enclose.hasZero
+    let round ← (crossings.zip runs).mapM fun ((l, _), own) =>
+      windsOf "whether a loop on a cylinder winds about its axis" (Val.sum (l.map (turnAbout a) ++ own.map (·.turn)))
     return ⟨vector, area, signed f.out (r * area), c, bands round false⟩
   | .cone c a k2 =>
     -- Its normal is tilted back by the same angle everywhere, so the vector area gives the area.
@@ -903,31 +927,39 @@ def measure (f : Face) : Res Part := do
           let x := (-q - root) / (2 * s); let y := (-q + root) / (2 * s)
           pure (if (x - y).sign < 0 then (x, y) else (y, x))
     let turn := (Val.sum (rounds.map (·.2)))
+    -- A face whose edges are all circles about the axis turns a whole number of revolutions about it. One with an edge
+    -- on a meridian can reach the axis and turn by part of a revolution, and only its sign tells whether it winds.
+    let winds ← if all.isEmpty then pure false
+      else if all.any (meridian ·.edge.curve) then
+        do pure ((← signOf "whether a quadric's face winds about its axis" turn) ≠ 0)
+      else windsOf "whether a quadric's face winds about its axis" turn
+    let rising ← if winds then do pure (decide ((← signOf "which way a quadric's face turns about its axis" turn) > 0))
+      else pure false
     -- Seen from outside, an edge with the face above it runs forward about the axis. That
     -- face is closed above by a vertex, and a face below its edge by a vertex below.
     let tips : List (Surd × Bool) :=
       if all.isEmpty then [(high, true), (low, false)]
       else if turn.terms.isEmpty then []
-      else if (turn.enclose.lo > 0) = f.out then [((if s.sign > 0 then low else high), true)]
+      else if rising = f.out then [((if s.sign > 0 then low else high), true)]
       else [((if s.sign > 0 then high else low), false)]
     -- `over up` is the integral over the face of a quantity whose integral up to a height, per radian around, is `up`.
     let over := fun (up : Surd → Res Val) => do
       let edges ← rounds.mapM fun (h, t) => do return (← up h) * t
       let ends ← tips.mapM fun (h, top) => do return signed top (← up h)
       -- A vertex closes as much of a revolution as its edges go around, or a full one where there are no edges.
-      let whole := if all.isEmpty then 2 * Val.pi else signed (turn.enclose.lo > 0) turn
+      let whole := if all.isEmpty then 2 * Val.pi else signed rising turn
       return -(Val.sum edges) + signed f.out (whole * Val.sum ends)
     -- This is `∫ p + q h + s h² - h (q / 2 + s h) dh`.
     let about ← over fun h => .ok (Val.ofSurd (p * h + q * h * h / 4))
     -- The integrand `ρ √(a² + ρ'²) dh` is the square root of a quadratic in `h`.
     let area := over (rootSum (s * (a2 + s)) (q * (a2 + s)) (a2 * p + q * q / 4))
-    return ⟨vector, area.toOption.map (signed f.out), Val.ofSurd len * about, c, bands (f.loops.map (round a)) true⟩
+    return ⟨vector, area.toOption.map (signed f.out), Val.ofSurd len * about, c, bands (← f.loops.mapM (round a)) true⟩
   | .tube c u w =>
     let a := u.cross w
     let len ← rootOf "an elliptic cylinder's axis" (a.dot a)
     -- The integrand `(x - c) · n dA` is `|u × w|` per radian and per unit length.
     let area := do return signed f.out (-(Val.sum (← all.mapM (heightAlong c u w))))
-    return ⟨vector, area.toOption, -(Val.ofSurd len * Val.sum (all.map (heightTurn c a len))), c, bands (f.loops.map (round a)) false⟩
+    return ⟨vector, area.toOption, -(Val.ofSurd len * Val.sum (all.map (heightTurn c a len))), c, bands (← f.loops.mapM (round a)) false⟩
   | .trough c u w =>
     let a := u.cross w
     let len ← rootOf "a parabolic cylinder's axis" (a.dot a)
@@ -935,7 +967,8 @@ def measure (f : Face) : Res Part := do
     let loops ← f.loops.mapM fun l => do
       let l ← l.mapM (heightOver c u w)
       return (signed f.out (-(Val.sum (l.map (·.1)))), -(len * (l.map (·.2)).foldl (· + ·) 0))
-    return ⟨vector, some (Val.sum (loops.map (·.1))), Val.sum (loops.map fun l => Val.ofSurd l.2), c, (loops.filter (·.1.enclose.lo > 0)).length⟩
+    return ⟨vector, some (Val.sum (loops.map (·.1))), Val.sum (loops.map fun l => Val.ofSurd l.2), c,
+      (← loops.filterM fun l => do return (← signOf "which way a loop on a parabolic cylinder runs" l.1) > 0).length⟩
   | .wall c v w _ =>
     let loops ← f.loops.mapM (·.mapM (heightCubed c v w))
     let sum := fun (l : List Surd) => l.foldl (· + ·) 0

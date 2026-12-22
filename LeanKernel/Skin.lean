@@ -188,7 +188,8 @@ def slab (f : Face) (loops : List (List Coedge)) (t : Surd) (inward : Bool) : Re
     -- The outer loop runs counter-clockwise about the outward normal.
     let sized ← loops.mapM fun l => do
       let v ← l.mapM Coedge.moment
-      return (l, (Val.sum (v.map fun (m : V3 Val) => m.dot (V3.of out))).enclose.lo > 0 |> decide)
+      let turn ← signOf "which way a loop on a flat face runs" (Val.sum (v.map fun (m : V3 Val) => m.dot (V3.of out)))
+      return (l, decide (turn > 0))
     match sized.filter (·.2), sized.filter (!·.2) with
     | [(o, _)], holes =>
       let o ← flatLoop out o ends reach

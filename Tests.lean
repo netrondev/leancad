@@ -198,6 +198,12 @@ def wrong (c : BrepBench.Case) : Option String :=
     | [] => none
     | l => some (", ".intercalate l)
 
+/-- `sliver` is `q √2 - p` for a fraction `p / q` just below `√2`, with `q` near `10 ^ 306`. It is positive, and no
+enclosure that `Val.enclose` gives of it tells it from zero: only `Surd.sign` does. -/
+def sliver : Surd :=
+  let (p, q) := (List.range 400).foldl (fun (p, q) _ => (3 * p + 4 * q, 2 * p + 3 * q)) ((1 : Int), (1 : Int))
+  Surd.ofRat q * root 2 - Surd.ofRat p
+
 /-- Quantities that are exactly zero, and some that only come close to it. -/
 def zeroChecks : List (String × Bool) :=
   let acos := Val.acos
@@ -212,7 +218,22 @@ def zeroChecks : List (String × Bool) :=
    -- Two relations, `cos 2a = 2cos²a - 1` for `acos(1/3)` and for `acos(3/5)`, one multiplied by a number as long as
    -- `tan 2°`. The integers they scale to are far too large to raise a rotation to, but the relations themselves are not.
    ("two relations in long parts", (long * (acos (ratio 7 25) + 2 * acos (ratio 3 5) - Val.pi) + 2 * acos (ratio 1 3) + acos (ratio 7 9) - Val.pi).isZero),
-   ("and not where one is all but so", !(long * (acos (ratio 7 25) + 2 * acos (ratio 3 5) - Val.pi) + 2 * acos (ratio 1 3) + acos (Surd.ofRat (7 / 9 + mkRat 1 (10 ^ 60))) - Val.pi).isZero)]
+   ("and not where one is all but so", !(long * (acos (ratio 7 25) + 2 * acos (ratio 3 5) - Val.pi) + 2 * acos (ratio 1 3) + acos (Surd.ofRat (7 / 9 + mkRat 1 (10 ^ 60))) - Val.pi).isZero),
+   -- A sign is told by an enclosure, exactly for a number times a power of `π`, or as zero by `isZero`, and is not told
+   -- otherwise.
+   ("the sign of nothing told by isZero", (acos (ratio 7 25) + 2 * acos (ratio 3 5) - Val.pi).sign? == some 0),
+   ("the sign of a small number", (Val.ofSurd (Surd.ofRat (mkRat (-1) (10 ^ 60)))).sign? == some (-1)),
+   ("the sign of a sliver told exactly", (Val.ofSurd sliver).sign? == some 1),
+   ("no sign told for two arcs all but equal", (acos (ratio 1 3) - acos (Surd.ofRat (1 / 3 + mkRat 1 (10 ^ 600)))).sign? == none),
+   -- `windsOf` takes the angle it is given to be a whole number of turns, so one that no enclosure tells from zero,
+   -- but that lies within one turn of it, does not wind.
+   ("an angle taken as whole turns, too near zero to tell, does not wind",
+     (windsOf "a turn" (acos (ratio 1 3) - acos (Surd.ofRat (1 / 3 + mkRat 1 (10 ^ 600))))).toOption == some false),
+   ("a slab as thin as a sliver has six faces",
+     ((block (vec 0 0 0) (vec sliver 1 1)).report.toOption.map (·.faces)) == some [("plane", 6)]),
+   -- Which of its two shells is the larger is a number times `π`, too near zero for an enclosure, with its sign exact.
+   ("a ball hollowed to a skin too thin for an enclosure is written as STEP",
+     ((ball (vec 0 0 0) (Surd.ofRat (1 + mkRat 1 (10 ^ 300))) \ ball (vec 0 0 0) 1).step "skin").toOption.isSome)]
 
 /-- Exact numbers that are equal, however they were computed. -/
 def surdChecks : List (String × Bool) :=
