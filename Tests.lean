@@ -233,6 +233,25 @@ def surdChecks : List (String × Bool) :=
    ("cos² + sin² = 1 at every third degree and its half",
      (List.range 60).all fun k => let (c, s) := degrees (mkRat (3 * k) 2); c * c + s * s == 1)]
 
+/-- The exact cosine and sine of angles in degrees. Those of the multiples of 3° follow from 3°: of the angles
+that, taken thirty times, come to 90°, it alone has a positive cosine and a sine between 0 and 1/4. Those of a halved
+angle follow from the doubled one's cosine and from their signs. -/
+def angleChecks : List (String × Bool) :=
+  let at_ := fun (a : Rat) => (rooted a).getD (0, 0)
+  let (c3, s3) := at_ 3
+  let halved := (List.range (120 * 32)).map fun (k : Nat) => mkRat (3 * k) 32
+  let signs := fun (a : Rat) => ((if a = 90 ∨ a = 270 then 0 else if 90 < a ∧ a < 270 then -1 else 1,
+    if a = 0 ∨ a = 180 then 0 else if a < 180 then 1 else -1) : Int × Int)
+  [("the cosine and sine of 3°", c3.sign > 0 && s3.sign > 0 && (s3 - ratio 1 4).sign < 0 && c3 * c3 + s3 * s3 == 1 &&
+     at_ 90 == (0, 1)),
+   ("each multiple of 3° is 3° on from the last", (List.range 120).all fun k =>
+     let ((c, s), (c', s')) := (at_ (3 * k), at_ (3 * k + 3)); c' == c * c3 - s * s3 && s' == s * c3 + c * s3),
+   ("every multiple of 3° below 360°, halved up to five times, has its own cosine and sine", halved.all fun a =>
+     let ((c, s), (d, _)) := (at_ a, at_ (2 * a))
+     2 * c * c - 1 == d && 1 - 2 * s * s == d && ((c.sign, s.sign) : Int × Int) == signs a),
+   ("and so has its negative", halved.all fun a => let (c, s) := at_ a; at_ (-a) == (c, -s)),
+   ("1° and -1° have none with square roots", (rooted 1).isNone && (rooted (-1)).isNone)]
+
 /-- How much a fillet of radius `r` takes off the rim of an ellipse with semi-axes 5 and 3, or, for negative `r`, off
 the rim of a hole. It follows from **Pappus's theorem**, since an ellipse's total turning is `2π` whatever its
 shape. -/
@@ -267,6 +286,8 @@ def handChecks : List (String × Res Solid × Val) :=
   let pie := [Leg.arc o true (p 10 0), .to o, .to (p 0 10)]
   let clip := [Leg.arc o false (gap 10 (-1)), .to (gap 5 (-1)), .arc o true (gap 5 1), .to (gap 10 1)]
   let slot := [Leg.arc o true (p (-5) 0), .to (p (-1) 0), .to (p (-1) 3), .to (p 1 3), .to (p 1 0), .to (p 5 0)]
+  -- The part of a disc of radius 4 from `x` around to the angle `a`.
+  let slice := fun (a : Rat) => let (cos, sin) := degrees a; sector (c 0 0 0 0 0 1 4) cos sin
   [("a ring and a bore that touches it, cut", .ok (cuts big [donut, c 0 0 (-9) 0 0 9 2]), n 5832 - n 72 * π - n 6 * π * π),
    ("a spheroid's parallel, turned, twice as large and moved", do
       (← (BrepBench.spheroid 6 3).grown 1).placed (vec 1 2 3) (vec (6 / 5) (8 / 5) 0) (vec (-(8 / 5)) (6 / 5) 0) (vec 0 0 2),
@@ -366,7 +387,9 @@ def handChecks : List (String × Res Solid × Val) :=
    ("a cube with a side that only touches an edge, grown", (prim ([(at_ 1 0 0, 10), (at_ 0 1 0, 10), (at_ 0 0 1, 10), (at_ (-1) 0 0, 0), (at_ 0 (-1) 0, 0), (at_ 0 0 (-1), 0), (at_ 1 1 0, 20)].map
          fun (n, d) => (Surf.plane n d, false)) (some ⟨(0, 0, 0), (10, 10, 10)⟩)).sharply 1 fun _ => false, n 1728),
    ("a cone that widens", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 1 2), n 7 * π),
-   ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π)]
+   ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π),
+   ("slices of 47.25° and 42.75°, turned over to lie from `y`, that fill a quarter of a disc", do
+      return slice (189 / 4) ∪ (← (slice (171 / 4)).placed (at_ 0 0 1) (at_ 0 1 0) (at_ 1 0 0) (at_ 0 0 (-1))), n 4 * π)]
 
 /-- Inputs that are not valid solids, or are not supported. Each must be refused, with no value given for it. -/
 def refusals : List (String × Res Solid) :=
@@ -505,11 +528,11 @@ def main (args : List String) : IO UInt32 := do
       failed := failed + 1
       say s!"FAILED: {name}"
   say s!"{rootChecks.length} checks of roots told exactly, {ivChecks.length} of enclosures{← took}"
-  for (name, ok) in zeroChecks ++ surdChecks ++ sizeChecks do
+  for (name, ok) in zeroChecks ++ surdChecks ++ angleChecks ++ sizeChecks do
     if !ok then
       failed := failed + 1
       say s!"FAILED {name}"
-  say s!"{zeroChecks.length} checks of what is nothing, {surdChecks.length} of exact numbers, {sizeChecks.length} of sizes{← took}"
+  say s!"{zeroChecks.length} checks of what is nothing, {surdChecks.length} of exact numbers, {angleChecks.length} of angles, {sizeChecks.length} of sizes{← took}"
   for (name, s, want) in handChecks do
     let wrong := match s.bind report with
       | .ok r => if (r.volume - want).isZero then none else some s!"{r.volume}, not {want}"

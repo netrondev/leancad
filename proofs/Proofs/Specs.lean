@@ -57,6 +57,10 @@ faces, and a convex solid of flat faces. How a round or a bevel ends where it me
   as the cuts meet (issue #1's mitred chamfer).
 * `Spec.drafted`: the chosen faces of a convex solid of flat faces, tilted about where they cross a plane.
 
+## Angles
+
+* `Spec.rooted`: the exact cosine and sine that `rooted` gives an angle in degrees are its cosine and sine.
+
 ## Queries
 
 * `Spec.volume`: the volume reported is the volume of the solid's point set.
@@ -277,6 +281,13 @@ def drafted : Prop := ∀ (s s' : Solid) (pick : Surf → Bool) (pull : P3) (lev
     let d := n.2.val / Real.sqrt (dot (pt n.1) (pt n.1))
     if pick (.plane n.1 n.2) then dot (cos.val • u + sin.val • pt pull) x ≤ cos.val * d + sin.val * level.val
     else dot u x ≤ d}
+
+/-! ### Angles -/
+
+/-- `rooted a`, where it gives a pair `(c, s)`, gives the cosine and the sine of the angle of `a` degrees: `c` and `s`
+take no square root of a negative number, and they denote the cosine and the sine of `a π / 180`. -/
+def rooted : Prop := ∀ (a : ℚ) (c s : Surd), LeanKernel.rooted a = some (c, s) →
+  c.Real ∧ s.Real ∧ c.val = Real.cos (a * Real.pi / 180) ∧ s.val = Real.sin (a * Real.pi / 180)
 
 /-! ### Queries -/
 

@@ -118,6 +118,9 @@ The following are proved in `proofs/`, using only Lean's three standard axioms.
 * `Surd.inv_spec`, `div_spec`, `sqrt_spec`, `root_spec`: division is correct, and a root that is found is a root. These
   and the results on signs assume the number is `Fit`; integers and rationals are, and every one of these operations
   preserves it.
+* `Spec.rooted_holds`: where `rooted` gives a pair for an angle in degrees, the two exact numbers take no root of a
+  negative number and denote the cosine and the sine of that angle. `degrees` turns them by whole quarter turns, which
+  is not proved.
 * `Iv.ofSurd_spec`, `piTo_spec`, `atan_spec`, `acos_spec`, `acosh_spec` and related lemmas: each enclosure contains its
   number, at any requested precision.
 * `Val.add_spec`, `sub_spec`, `mul_spec`, `encloseTo_spec`: closed-form measures in $\pi$, arc cosines and logarithms
