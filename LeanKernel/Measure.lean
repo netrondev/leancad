@@ -718,13 +718,15 @@ def ringSpans (f : Face) : Res (List Span) := do
   else throw "a torus's face between circles of two kinds is not measured"
 
 /-- `overWhole what whole sum` reduces `sum`, an area known only up to a multiple of the whole surface's area `whole`,
-to more than zero and less than the whole. It also gives how many times the whole was subtracted. -/
+to more than zero and less than the whole. It also gives how many times the whole was subtracted. Where the enclosure of
+`sum` holds more than one multiple of the whole, it does not tell how many times, and the face is refused. -/
 def overWhole (what : String) (whole sum : Val) : Res (Val × Int) := do
   let v := sum.enclose
   let w := whole.enclose
   let less := fun (k : Int) => sum - Val.ofSurd (Surd.ofRat k) * whole
   let k := (v.lo / (if v.lo < 0 then w.lo else w.hi)).floor
   let more := (v.hi / (if v.hi < 0 then w.hi else w.lo)).floor
+  if more > k + 1 then throw s!"how much of {what} a face covers is not told"
   -- When the sum is too close to a multiple of the whole to decide, we use the remainder over it.
   let over : Iv := if k = more then Iv.ofRat (-1) else (less more).enclose
   if over.hasZero then throw s!"a face on {what} too near nothing or the whole of it"

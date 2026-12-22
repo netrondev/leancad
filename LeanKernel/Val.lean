@@ -11,6 +11,7 @@ hyperbolic cosines for logarithms, and, where there is no closed form, the integ
 * `LeanKernel.Mono`: a product of a power of `π`, arc cosines and integrals.
 * `LeanKernel.Val`: an exact measure.
 * `LeanKernel.Val.enclose`: an enclosure of a measure that excludes zero.
+* `LeanKernel.Val.reaches`: whether its integrals can be enclosed closely with a number of bits.
 * `LeanKernel.Val.isZero`: an exact test for zero.
 
 ## Tags
@@ -93,21 +94,29 @@ def encloseTo (n : Nat) (a : Val) : Iv :=
     let p := m.swings.foldl (fun (acc : Iv) x => acc.mul (x.enclose n) n) p
     acc + m.arcs.foldl (fun (acc : Iv) x => acc.mul (if wide x then Iv.acosh (Iv.ofSurd x n) n else Iv.acos (Iv.ofSurd x n) n) n) p) (Iv.ofRat 0)
 
+/-- `a.reaches n` holds when `n` halvings reach the narrowest peak of every integral in `a` (`Swing.reaches`). -/
+def reaches (a : Val) (n : Nat) : Bool := a.terms.all fun t => t.1.swings.all (·.reaches n)
+
 /-- `a.enclose` is an enclosure of `a` that excludes zero. Callers go by its sign, and a value that is almost zero, such
 as that of a face that has shrunk almost to a point, is distinguished from zero only with more bits. If the enclosure
-still contains zero, the value is taken to be zero. -/
+still contains zero, the value is taken to be zero.
+
+Where an integral has a peak that `Iv.bits` halvings do not reach, the enclosure is wide for that reason, not because `a`
+is almost zero. More bits would often reach it, but only after many minutes, so we do not try. The enclosure still holds
+`a`, and a face whose area it does not tell is refused (`Face.overWhole`). -/
 def enclose (a : Val) : Iv :=
   let x := a.encloseTo Iv.bits
-  if a.terms.isEmpty || !x.hasZero then x else
+  if a.terms.isEmpty || !x.hasZero || !a.reaches Iv.bits then x else
     (([3, 9] : List Nat).findSome? fun k =>
       let y := a.encloseTo (k * Iv.bits)
       if y.hasZero then none else some y).getD x
 
 /-- `a.decimal? n` is `a` as a decimal with `n` places, within one unit in the last. Where the current bits don't
 determine the places, we use more bits, since a decimal place is less than four bits. It is `none` where eight times as
-many still don't determine them. -/
+many still don't determine them, and where an integral has a peak too narrow for `enclose` to reach. -/
 def decimal? (a : Val) (n : Nat) : Option String :=
   (a.enclose.decimal? n).orElse fun _ =>
+    if !a.reaches Iv.bits then none else
     ([1, 2, 4, 8] : List Nat).findSome? fun k => (a.encloseTo (k * max Iv.bits (4 * n))).decimal? n
 
 /-- `times wide a b` composes the rotations `(cos a, sin a)` and `(cos b, sin b)` into `(cos (a + b), sin (a + b))`.

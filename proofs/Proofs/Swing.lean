@@ -92,9 +92,6 @@ namespace Swing
 def Fit (x : Swing) : Prop := x.p.Fit ∧ x.q.Fit ∧ x.r.Fit ∧ x.lo.Fit ∧ x.hi.Fit ∧ -1 ≤ x.lo.val ∧ x.lo.val ≤ x.hi.val ∧ x.hi.val ≤ 1 ∧
   ∀ k, x.weight = .«over» k → k.Fit ∧ 1 < k.val
 
-/-- `x.Told n` holds when `n` bits are enough to distinguish the `k` of `x` from 1. -/
-def Told (x : Swing) (n : ℕ) : Prop := ∀ k, x.weight = .«over» k → 0 < (Fix.ofRat (3 * n) (Iv.ofSurd (k - 1) (3 * n)).lo).lo
-
 variable {x : Swing} {n : ℕ}
 
 theorem Fit.eqs (h : x.Fit) : x.p.Eq x.p.val ∧ x.q.Eq x.q.val ∧ x.r.Eq x.r.val ∧ x.lo.Eq x.lo.val ∧ x.hi.Eq x.hi.val :=
@@ -109,19 +106,35 @@ noncomputable def facing (w : Weight) (back : Bool) (s : ℝ) : ℝ := w.val (if
 
 /-- The two endpoints in terms of the half angle's tangent, and what is under the square root. -/
 theorem ends (m : ℕ) {s : Surd} {v : ℝ} (h : s.Eq v) (h0 : 0 ≤ v) (h1 : v ≤ 1) :
-    ((Iv.ofSurd ((1 - s) / (1 + s)) m).sqrtOfSquare m).Holds √((1 - v) / (1 + v)) := by
+    (tangent s m).Holds √((1 - v) / (1 + v)) := by
   have e := (one_eq.sub h).div (one_eq.add h)
   have := Iv.ofSurd_spec m e.1.real
   rw [e.2] at this
   exact Iv.sqrtOfSquare_spec m this (div_nonneg (by linarith) (by linarith))
 
-theorem told_one (b : ℕ) : 0 < (Fix.ofRat b 1).lo := by
-  have : (1 : ℚ) * (2 ^ b : ℕ) = ((2 ^ b : ℕ) : ℤ) := by push_cast; ring
-  change 0 < Rat.floor ((1 : ℚ) * (2 ^ b : ℕ))
-  rw [this, show Rat.floor (((2 ^ b : ℕ) : ℤ) : ℚ) = ((2 ^ b : ℕ) : ℤ) from Rat.floor_intCast _]
-  positivity
+/-- `least k n s` is positive, and no more than `k - 1` and the square of the half-angle tangent of the cosine `s`
+together. -/
+theorem least_spec {k s : Surd} {v : ℝ} (fk : k.Eq k.val) (k1 : 1 < k.val) (h : s.Eq v) (h0 : 0 ≤ v) (h1 : v ≤ 1) :
+    0 < least k n s ∧ (least k n s : ℝ) ≤ k.val - 1 + √((1 - v) / (1 + v)) ^ 2 := by
+  have k0 : 0 < k.val - 1 := by linarith
+  have of : ∀ {y : Surd} {v : ℝ}, y.Eq v → (Iv.ofSurd y (3 * n)).Holds v := fun e => e.2 ▸ Iv.ofSurd_spec _ e.1.real
+  have t0 : 0 ≤ (tangent s (3 * n)).lo := Iv.sqrtLo_nonneg _ _
+  have t1 := (ends (3 * n) h h0 h1).1
+  have t0' : (0 : ℝ) ≤ (tangent s (3 * n)).lo := by exact_mod_cast t0
+  have sq : ((tangent s (3 * n)).lo : ℝ) * (tangent s (3 * n)).lo ≤ √((1 - v) / (1 + v)) ^ 2 := by
+    rw [pow_two]; exact mul_self_le_mul_self t0' t1
+  unfold least
+  simp only
+  split_ifs with l
+  · have low := (of (fk.sub one_eq)).1
+    exact ⟨add_pos_of_pos_of_nonneg l (mul_self_nonneg _), by push_cast; linarith⟩
+  · have top := (of (one_eq.div (fk.sub one_eq))).2
+    have hi0 : (0 : ℝ) < (Iv.ofSurd (1 / (k - 1)) (3 * n)).hi := (one_div_pos.2 k0).trans_le top
+    have low := (one_div_le hi0 k0).2 top
+    refine ⟨add_pos_of_pos_of_nonneg (one_div_pos.2 (by exact_mod_cast hi0)) (mul_self_nonneg _), ?_⟩
+    push_cast; linarith
 
-theorem part_spec (h : x.Fit) (told : x.Told n) (back : Bool) {lo hi : Surd} {v₀ v₁ : ℝ} (hlo : lo.Eq v₀) (hhi : hi.Eq v₁)
+theorem part_spec (h : x.Fit) (back : Bool) {lo hi : Surd} {v₀ v₁ : ℝ} (hlo : lo.Eq v₀) (hhi : hi.Eq v₁)
     (h0 : 0 ≤ v₀) (le : v₀ ≤ v₁) (h1 : v₁ ≤ 1) : (x.part n back lo hi).Holds
       (∫ θ in arccos v₁..arccos v₀, swung (facing x.weight back) x.p.val (if back then -x.q.val else x.q.val) x.r.val θ) := by
   obtain ⟨hp, hq, hr, -, -⟩ := h.eqs
@@ -169,15 +182,15 @@ theorem part_spec (h : x.Fit) (told : x.Told n) (back : Bool) {lo hi : Surd} {v�
     | nil => exact .nil
     | cons q l ih => exact .cons (Iv.holds_ofRat q) ih
   have go : ∀ {num den : List Iv} {N D : List ℝ} {low : ℚ}, List.Forall₂ Iv.Holds num N → List.Forall₂ Iv.Holds den D →
-      0 < (Fix.ofRat (3 * n) low).lo → (∀ t, (low : ℝ) ≤ polyVal D t) →
+      0 < low → (∀ t, √((1 - v₁) / (1 + v₁)) ≤ t → (low : ℝ) ≤ polyVal D t) →
       (∀ t : ℝ, facing x.weight back ((1 - t ^ 2) / (1 + t ^ 2)) * (2 / (1 + t ^ 2) ^ 2) = polyVal N t / polyVal D t) →
       (Integral.enclose n num den ([x.p + (if back then -x.q else x.q) + x.r, 0, 2 * (x.r - x.p), 0,
         x.p - (if back then -x.q else x.q) + x.r].map fun x => Iv.ofSurd x (3 * n)) low
-        ((Iv.ofSurd ((1 - hi) / (1 + hi)) (3 * n)).sqrtOfSquare (3 * n)) ((Iv.ofSurd ((1 - lo) / (1 + lo)) (3 * n)).sqrtOfSquare (3 * n))).Holds
+        (tangent hi (3 * n)) (tangent lo (3 * n))).Holds
       (∫ t in √((1 - v₁) / (1 + v₁))..√((1 - v₀) / (1 + v₀)), facing x.weight back ((1 - t ^ 2) / (1 + t ^ 2)) *
         √(x.p.val * ((1 - t ^ 2) / (1 + t ^ 2)) ^ 2 + q * ((1 - t ^ 2) / (1 + t ^ 2)) + x.r.val) * (2 / (1 + t ^ 2))) := by
-    intro num den N D low hN hD tell above same
-    have := Integral.enclose_spec n hN hD under t₁ t₀ tl tell fun t _ => above t
+    intro num den N D low hN hD pos above same
+    have := Integral.enclose_spec n hN hD under t₁ t₀ tl pos fun t ht => above t ht.1
     convert this using 1
     refine integral_congr fun t _ => ?_
     simp only [Integral.under, root, ← same]
@@ -189,13 +202,13 @@ theorem part_spec (h : x.Fit) (told : x.Told n) (back : Bool) {lo hi : Surd} {v�
   cases w : x.weight with
   | one =>
     simp only [w] at go
-    refine go (D := [1, 0, 2, 0, 1]) two (by simpa using whole [1, 0, 2, 0, 1]) (told_one _) (fun t => ?_) fun t => ?_
+    refine go (D := [1, 0, 2, 0, 1]) two (by simpa using whole [1, 0, 2, 0, 1]) one_pos (fun t _ => ?_) fun t => ?_
     · simp only [polyVal, List.foldr, Rat.cast_one]; nlinarith [sq_nonneg t, sq_nonneg (t * t)]
     · simp only [polyVal, List.foldr, facing, Weight.val]; rw [one_mul]; congr 1 <;> ring
   | cos =>
     simp only [w] at go
     refine go (N := if back then [-2, 0, 2] else [2, 0, -2]) (D := [1, 0, 3, 0, 3, 0, 1])
-      (by cases back <;> [simpa using whole [2, 0, -2]; simpa using whole [-2, 0, 2]]) (by simpa using whole [1, 0, 3, 0, 3, 0, 1]) (told_one _) (fun t => ?_) fun t => ?_
+      (by cases back <;> [simpa using whole [2, 0, -2]; simpa using whole [-2, 0, 2]]) (by simpa using whole [1, 0, 3, 0, 3, 0, 1]) one_pos (fun t _ => ?_) fun t => ?_
     · simp only [polyVal, List.foldr, Rat.cast_one]; nlinarith [sq_nonneg t, sq_nonneg (t * t), sq_nonneg (t * t * t)]
     · have p : 1 + t ^ 2 ≠ 0 := by positivity
       have e : polyVal [1, 0, 3, 0, 3, 0, 1] t = (1 + t ^ 2) ^ 3 := by
@@ -206,7 +219,7 @@ theorem part_spec (h : x.Fit) (told : x.Told n) (back : Bool) {lo hi : Surd} {v�
   | square =>
     simp only [w] at go
     refine go (N := [2, 0, -4, 0, 2]) (D := [1, 0, 4, 0, 6, 0, 4, 0, 1]) (by simpa using whole [2, 0, -4, 0, 2])
-      (by simpa using whole [1, 0, 4, 0, 6, 0, 4, 0, 1]) (told_one _) (fun t => ?_) fun t => ?_
+      (by simpa using whole [1, 0, 4, 0, 6, 0, 4, 0, 1]) one_pos (fun t _ => ?_) fun t => ?_
     · simp only [polyVal, List.foldr, Rat.cast_one]
       nlinarith [sq_nonneg t, sq_nonneg (t * t), sq_nonneg (t * t * t), sq_nonneg (t * t * t * t)]
     · have p : 1 + t ^ 2 ≠ 0 := by positivity
@@ -218,19 +231,23 @@ theorem part_spec (h : x.Fit) (told : x.Told n) (back : Bool) {lo hi : Surd} {v�
   | «over» k =>
     have fk : k.Eq k.val := ⟨(hk k w).1, rfl⟩
     have k1 := (hk k w).2
-    have low := (of (fk.sub one_eq)).1
+    have low := least_spec (n := n) fk k1 hhi (h0.trans le) h1
     simp only [w] at go
     refine go (D := [if back then k.val - 1 else k.val + 1, 0, (if back then k.val - 1 else k.val + 1) + (if back then k.val + 1 else k.val - 1),
-      0, if back then k.val + 1 else k.val - 1]) two ?_ (told k w) (fun t => low.trans ?_) fun t => ?_
+      0, if back then k.val + 1 else k.val - 1]) two ?_ (by split; exacts [low.1, one_pos]) (fun t ht => ?_) fun t => ?_
     · have a : (if back then k - 1 else k + 1).Eq (if back then k.val - 1 else k.val + 1) := by
         cases back <;> simp [fk.sub one_eq, fk.add one_eq]
       have c : (if back then k + 1 else k - 1).Eq (if back then k.val + 1 else k.val - 1) := by
         cases back <;> simp [fk.sub one_eq, fk.add one_eq]
       exact .cons (of a) (.cons (of zero_eq) (.cons (of (a.add c)) (.cons (of zero_eq) (.cons (of c) .nil))))
     · have t2 := sq_nonneg t; have t4 := sq_nonneg (t * t)
-      cases back <;> simp only [polyVal, List.foldr, Bool.false_eq_true, ite_true, ite_false] <;>
-        nlinarith [mul_nonneg t2 (by linarith : (0 : ℝ) ≤ k.val - 1), mul_nonneg t4 (by linarith : (0 : ℝ) ≤ k.val - 1),
-          mul_nonneg t2 (by linarith : (0 : ℝ) ≤ k.val), mul_nonneg t4 (by linarith : (0 : ℝ) ≤ k.val)]
+      have m0 := Real.sqrt_nonneg ((1 - v₁) / (1 + v₁))
+      cases back <;> simp only [polyVal, List.foldr, Bool.false_eq_true, ite_true, ite_false]
+      · push_cast
+        nlinarith [mul_nonneg t2 (by linarith : (0 : ℝ) ≤ k.val), mul_nonneg t4 (by linarith : (0 : ℝ) ≤ k.val - 1)]
+      · refine low.2.trans ?_
+        have := pow_le_pow_left₀ m0 ht 2
+        nlinarith [mul_nonneg t2 (by linarith : (0 : ℝ) ≤ k.val - 1), mul_nonneg t4 (by linarith : (0 : ℝ) ≤ k.val)]
     · have p : 0 < 1 + t ^ 2 := by positivity
       have t2 := sq_nonneg t
       cases back
@@ -245,8 +262,8 @@ theorem part_spec (h : x.Fit) (told : x.Told n) (back : Bool) {lo hi : Surd} {v�
         have q : 0 < (k.val - 1) + (k.val + 1) * t ^ 2 := by nlinarith
         simp only [facing, Weight.val, ite_true, d, e]; simp only [polyVal, List.foldr]; field_simp; ring
 
-/-- An integral lies in its enclosure, provided that the bits are enough to distinguish it from a divergent one. -/
-theorem enclose_spec (h : x.Fit) (told : x.Told n) : (x.enclose n).Holds x.val := by
+/-- An integral lies in its enclosure, at any number of bits. -/
+theorem enclose_spec (h : x.Fit) : (x.enclose n).Holds x.val := by
   obtain ⟨-, -, -, hlo, hhi⟩ := h.eqs
   have l := h.2.2.2.2.2.1; have le := h.2.2.2.2.2.2.1; have g := h.2.2.2.2.2.2.2.1
   have fore : facing x.weight false = x.weight.val := rfl
@@ -255,12 +272,12 @@ theorem enclose_spec (h : x.Fit) (told : x.Told n) : (x.enclose n).Holds x.val :
   unfold enclose
   split_ifs with a b
   · have a := hhi.neg_iff.1 a
-    have := part_spec h told true hhi.neg hlo.neg (by linarith) (by linarith) (by linarith)
+    have := part_spec (n := n) h true hhi.neg hlo.neg (by linarith) (by linarith) (by linarith)
     simp only [ite_true] at this
     rw [aft] at this; exact this
   · have a := not_lt.1 (mt hhi.neg_iff.2 a); have b := hlo.neg_iff.1 b
-    have i := part_spec h told false zero_eq hhi le_rfl a g
-    have j := part_spec h told true zero_eq hlo.neg le_rfl (by linarith) (by linarith)
+    have i := part_spec (n := n) h false zero_eq hhi le_rfl a g
+    have j := part_spec (n := n) h true zero_eq hlo.neg le_rfl (by linarith) (by linarith)
     simp only [ite_true, Bool.false_eq_true, ite_false, fore] at i j
     have z := aft x.lo.val 0
     rw [neg_zero] at z
@@ -280,7 +297,7 @@ theorem enclose_spec (h : x.Fit) (told : x.Told n) : (x.enclose n).Holds x.val :
     rw [val, ← integral_add_adjacent_intervals (c _ (arccos 0)) (c _ _)]
     exact Iv.holds_add i j
   · have b := not_lt.1 (mt hlo.neg_iff.2 b)
-    have := part_spec h told false hlo hhi b le g
+    have := part_spec (n := n) h false hlo hhi b le g
     simp only [Bool.false_eq_true, ite_false, fore] at this
     exact this
 

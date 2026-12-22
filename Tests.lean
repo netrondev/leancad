@@ -155,6 +155,13 @@ def rootChecks : List (String × Bool) :=
 
 def ivChecks : List (String × Bool) :=
   let third := Iv.ofRat (1 / 3)
+  -- The integral of `1 / (cos θ + k)` over half a turn, which is `π / √(k² - 1)`. For `k = 1 + 2 ^ (-e)` with an even `e`
+  -- from 10 up, it lies between `2.2 · 2 ^ (e / 2)` and `2.23 · 2 ^ (e / 2)`.
+  let swing := fun (k : Surd) => (⟨.over k, 0, 0, 1, -1, 1⟩ : Swing)
+  let nearly := fun (e : Nat) => swing (Surd.ofRat (1 + mkRat 1 (2 ^ e)))
+  let enclosed := fun (e : Nat) =>
+    let v := (nearly e).enclose Iv.bits
+    v.lo ≤ mkRat 223 100 * (2 ^ (e / 2) : Nat) && mkRat 22 10 * (2 ^ (e / 2) : Nat) ≤ v.hi
   [("a decimal of an enclosure that tells its places", (Iv.mk (1 / 3) (1 / 3)).decimal? 3 == some "0.333"),
    ("no decimal of one too wide for them", ((Iv.mk 0 1).decimal? 3).isNone && ((Iv.mk 0 (mkRat 2 1000)).decimal? 3).isNone),
    ("a product by `*` is not rounded", (third * third).lo == 1 / 9 && (third * third).hi == 1 / 9),
@@ -166,7 +173,12 @@ def ivChecks : List (String × Bool) :=
        && Iv.pi.hi - Iv.pi.lo < mkRat 1 (10 ^ 26)),
    ("and to 80 by more bits, the last rounded up", ((Iv.piTo 300).decimal? 80) ==
      some "3.14159265358979323846264338327950288419716939937510582097494459230781640628620900"),
-   ("the arc tangent of 1 is a quarter of π", (Iv.atan 1).lo * 4 < Iv.pi.hi && Iv.pi.lo < (Iv.atan 1).hi * 4)]
+   ("the arc tangent of 1 is a quarter of π", (Iv.atan 1).lo * 4 < Iv.pi.hi && Iv.pi.lo < (Iv.atan 1).hi * 4),
+   ("an integral with a narrow peak is in its enclosure, however narrow", [10, 40, 400, 1000].all enclosed),
+   ("a peak that 100 halvings reach, and one just too narrow for them", (nearly 200).reaches 100 && !(nearly 201).reaches 100),
+   ("and with a `k` that is irrational and above 1 by less than 10⁻¹²⁰",
+     let k := 1 + (root 2 - Surd.ofRat (mkRat (Nat.sqrt (2 * 10 ^ 240)) (10 ^ 120)))
+     (2 ^ 200 : Nat) ≤ ((swing k).enclose Iv.bits).hi)]
 
 /-! ### Every volume checked against what is proved about it -/
 
@@ -371,6 +383,8 @@ def handChecks : List (String × Res Solid × Val) :=
 /-- Inputs that are not valid solids, or are not supported. Each must be refused, with no value given for it. -/
 def refusals : List (String × Res Solid) :=
   let tall := c 0 0 0 0 0 10 5
+  let hair := ratio 1 (10 ^ 50)
+  let rod := Solid.cylinder (vec 0 0 (-5)) (vec 0 0 5) 2
   [("a wall along a cubic that goes evenly one way", do return prim [← cubicWall (vec 0 0 0) (vec 1 0 0) (vec 2 3 0) (vec 3 3 0) (vec 0 0 1) (vec 1 3 0)] none),
    ("a wall along a cubic on through where it crosses itself", do
      return prim [← cubicWall (vec 0 0 0) (vec 9 6 0) (vec (-6) 6 0) (vec 3 0 0) (vec 0 0 1) (vec 1 1 0)] none),
@@ -382,6 +396,10 @@ def refusals : List (String × Res Solid) :=
    ("an elliptic cylinder's parallel and a rod along it", do
      return (← (BrepBench.ovalDrum 5 3).shrunk 1) \ Solid.cylinder (vec 0 0 (-1)) (vec 0 0 11) 1),
    ("a grown elliptic cylinder cut aslant by its end", do return (← (BrepBench.ovalDrum 5 3).grown 1) ∩ halfSpace (vec 1 0 1) 10),
+   ("a ball centred a hair inside a cylinder's wall", return rod ∩ ball (vec (2 - hair) 0 0) 1),
+   ("a ball centred a hair outside it", return rod ∩ ball (vec (2 + hair) 0 0) 1),
+   ("and in a block with a bore", return (b (-5) (-5) (-5) 5 5 5 \ rod) ∩ ball (vec (2 + hair) 0 0) 1),
+   ("a ball centred a hair off a cone's wall", return Solid.frustum (vec 0 0 (-4)) (vec 0 0 0) 4 0 ∩ ball (vec (2 + hair) 0 (-2)) 1),
    ("an elliptic rim cut back past where its normals meet", (BrepBench.ovalDrum 5 3).bevelled (fun p => p.z == 10) (fun _ => false) (.two 2 2)),
    ("an elliptic rim rounded wider than where it bends the most", (BrepBench.ovalDrum 5 3).filleted (fun p => p.z == 10) 2),
    ("an elliptic cylinder with its rim rounded, cut across the round", do

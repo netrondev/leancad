@@ -281,27 +281,58 @@ theorem between_spec {k : ℕ} (k0 : 0 < k) (fine : ℤ) : ∀ (fuel : ℕ) {a b
       rw [← integral_add_adjacent_intervals (h1.integrable l') (h2.integrable g')]
       exact Fix.holds_add (ih l h1) (ih g h2)
 
-/-- The enclosure contains the integral, provided that the denominator stays above a bound that `m` bits can
-distinguish from zero. -/
+/-- Where `n` halvings reach the peak that `low` allows, `3 n` bits do not round `low` down to zero. -/
+theorem told_of_reaches {low : ℚ} {n : ℕ} (h : reaches n low = true) : 0 < (Fix.ofRat (3 * n) low).lo := by
+  have h : 1 ≤ low * (4 ^ n : ℕ) := of_decide_eq_true h
+  have p : (0 : ℚ) < (4 ^ n : ℕ) := by positivity
+  have l : 0 < low := pos_of_mul_pos_left (one_pos.trans_le h) p.le
+  have e : (4 ^ n : ℕ) ≤ 2 ^ (3 * n) := by
+    rw [pow_mul]; exact Nat.pow_le_pow_left (by norm_num) n
+  refine Int.add_one_le_iff.1 (Rat.le_floor_iff.2 ?_)
+  push_cast
+  calc (1 : ℚ) ≤ low * (4 ^ n : ℕ) := h
+    _ ≤ low * (2 ^ (3 * n) : ℕ) := mul_le_mul_of_nonneg_left (by exact_mod_cast e) l.le
+    _ = _ := by push_cast; rfl
+
+/-- `extra low` bits do not round a positive number `low` down to zero, and nor do more. -/
+theorem told_extra {low : ℚ} (h : 0 < low) (m : ℕ) : 0 < (Fix.ofRat (m + extra low) low).lo := by
+  have up : 1 / low ≤ ((1 / low).ceil.toNat : ℚ) :=
+    Rat.le_ceil.trans (by exact_mod_cast Int.self_le_toNat (1 / low).ceil)
+  have k : (1 / low).ceil.toNat ≤ 2 ^ (m + extra low) :=
+    Nat.lt_log2_self.le.trans (Nat.pow_le_pow_right (by norm_num) (Nat.le_add_left _ _))
+  refine Int.add_one_le_iff.1 (Rat.le_floor_iff.2 ?_)
+  push_cast
+  calc (1 : ℚ) = low * (1 / low) := by field_simp
+    _ ≤ low * (2 ^ (m + extra low) : ℕ) := mul_le_mul_of_nonneg_left (up.trans (by exact_mod_cast k)) h.le
+    _ = _ := by push_cast; rfl
+
+/-- The enclosure contains the integral, at any number of bits, wherever the denominator stays above a positive
+number. -/
 theorem enclose_spec (m : ℕ) {n' d' u' : List Iv} {low : ℚ} {lo hi : Iv} (hn : List.Forall₂ Iv.Holds n' n) (hd : List.Forall₂ Iv.Holds d' d)
-    (hu : List.Forall₂ Iv.Holds u' u) (ha : lo.Holds a) (hb : hi.Holds b) (ab : a ≤ b) (told : 0 < (Fix.ofRat (3 * m) low).lo)
+    (hu : List.Forall₂ Iv.Holds u' u) (ha : lo.Holds a) (hb : hi.Holds b) (ab : a ≤ b) (pos : 0 < low)
     (hl : ∀ t ∈ Icc a b, (low : ℝ) ≤ polyVal d t) : (enclose m n' d' u' low lo hi).Holds (∫ t in a..b, under n d u t) := by
-  have of : ∀ {p : List Iv} {q : List ℝ}, List.Forall₂ Iv.Holds p q → List.Forall₂ (Fix.Holds (3 * m)) (p.map (Fix.ofIv (3 * m))) q :=
-    fun h => List.forall₂_map_left_iff.2 (h.imp fun _ _ => Fix.holds_ofIv)
-  have h : Fits ⟨3 * m, n'.map (Fix.ofIv (3 * m)), d'.map (Fix.ofIv (3 * m)), u'.map (Fix.ofIv (3 * m)), (Fix.ofRat (3 * m) low).lo⟩ n d u a b :=
-    ⟨of hn, of hd, of hu, told, fun t ht => (Fix.holds_ofRat low).1.trans (mul_le_mul_of_nonneg_right (hl t ht) (Fix.two_pos _).le)⟩
-  have part : ∀ {x : Iv} {a' b' : ℝ}, a ≤ a' → b' ≤ b → a' ≤ b' → (x.lo : ℝ) ≤ a' → b' ≤ x.hi →
-      (rough ⟨3 * m, n'.map (Fix.ofIv (3 * m)), d'.map (Fix.ofIv (3 * m)), u'.map (Fix.ofIv (3 * m)), (Fix.ofRat (3 * m) low).lo⟩
-        (Fix.ofIv (3 * m) x) (Fix.ofIv (3 * m) ⟨0, x.hi - x.lo⟩)).Holds (3 * m) (∫ t in a'..b', under n d u t) := fun h1 h2 h3 h4 h5 =>
-    rough_spec (h.sub h1 h2) h3 (fun t ht => Fix.holds_ofIv ⟨h4.trans ht.1, ht.2.trans h5⟩)
-      (Fix.holds_ofIv ⟨by push_cast; linarith, by push_cast; linarith⟩)
   unfold enclose
   simp only
+  set w := if reaches m low then 3 * m else 3 * m + extra low with hw
+  have told : 0 < (Fix.ofRat w low).lo := by
+    rw [hw]; split
+    · next c => exact told_of_reaches c
+    · exact told_extra pos _
+  have of : ∀ {p : List Iv} {q : List ℝ}, List.Forall₂ Iv.Holds p q → List.Forall₂ (Fix.Holds w) (p.map (Fix.ofIv w)) q :=
+    fun h => List.forall₂_map_left_iff.2 (h.imp fun _ _ => Fix.holds_ofIv)
+  have h : Fits ⟨w, n'.map (Fix.ofIv w), d'.map (Fix.ofIv w), u'.map (Fix.ofIv w), (Fix.ofRat w low).lo⟩ n d u a b :=
+    ⟨of hn, of hd, of hu, told, fun t ht => (Fix.holds_ofRat low).1.trans (mul_le_mul_of_nonneg_right (hl t ht) (Fix.two_pos _).le)⟩
+  have part : ∀ {x : Iv} {a' b' : ℝ}, a ≤ a' → b' ≤ b → a' ≤ b' → (x.lo : ℝ) ≤ a' → b' ≤ x.hi →
+      (rough ⟨w, n'.map (Fix.ofIv w), d'.map (Fix.ofIv w), u'.map (Fix.ofIv w), (Fix.ofRat w low).lo⟩
+        (Fix.ofIv w x) (Fix.ofIv w ⟨0, x.hi - x.lo⟩)).Holds w (∫ t in a'..b', under n d u t) := fun h1 h2 h3 h4 h5 =>
+    rough_spec (h.sub h1 h2) h3 (fun t ht => Fix.holds_ofIv ⟨h4.trans ht.1, ht.2.trans h5⟩)
+      (Fix.holds_ofIv ⟨by push_cast; linarith, by push_cast; linarith⟩)
   apply Fix.holds_toIv
   split
   · exact part le_rfl le_rfl ab ha.1 hb.2
   · rename_i c
-    have c := not_le.1 c
+    simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at c
+    have c := not_le.1 c.2
     have c' : (lo.hi : ℝ) < hi.lo := by exact_mod_cast c
     have ha1 := ha.1; have ha2 := ha.2; have hb1 := hb.1; have hb2 := hb.2
     have i1 := (h.sub le_rfl (by linarith : (lo.hi : ℝ) ≤ b)).integrable ha2

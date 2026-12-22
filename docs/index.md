@@ -121,11 +121,12 @@ The following are proved in `proofs/`, using only Lean's three standard axioms.
 * `Iv.ofSurd_spec`, `piTo_spec`, `atan_spec`, `acos_spec`, `acosh_spec` and related lemmas: each enclosure contains its
   number, at any requested precision.
 * `Val.add_spec`, `sub_spec`, `mul_spec`, `encloseTo_spec`: closed-form measures in $\pi$, arc cosines and logarithms
-  add and multiply as the real numbers they represent, and lie in their enclosures.
+  add and multiply as the real numbers they represent, and lie in their enclosures, at any requested precision.
 * `Swing.enclose_spec`: the same holds for the elliptic integrals $\int \sqrt{p \cos^2 θ + q \cos θ + r}\,dθ$ in them,
   and for their weighted forms. On each span the integral is that of its power series up to the next even term
   (`span_integral`, by **Taylor's theorem**), and the kernel's series are those of the function (`Series.mul_spec`,
-  `div_spec`, `sqrt_spec`). This needs enough precision to distinguish a weight's `k` from 1.
+  `div_spec`, `sqrt_spec`). It holds at any precision and however near 1 a weight's `k` is. Where the integrand's peak
+  is too narrow for as many halvings as there are bits to reach (`Swing.reaches`), the enclosure is wide.
 * `rootSum_spec`: the closed form for the area of a spheroid, paraboloid or hyperboloid equals the integral
   $\int \sqrt{a h^2 + b h + c}\,dh$. `ringTo_spec` proves the same for the area of a torus and part of its volume.
   That these areas are given by those integrals is not proved.
@@ -458,7 +459,12 @@ approximate ([#10](https://github.com/netrondev/leancad/issues/10), item 2).
 ## What it refuses
 
 * A number whose enclosure is not tight enough for the digits it is written with: 17 places in a STEP file and 20 in a
-  report. Reports are recomputed at higher precision first.
+  report. Reports are recomputed at higher precision first, but not where an elliptic integral in them has a peak too
+  narrow for the first precision to reach.
+* A face on a ball whose centre is so near the wall of a cylinder or a cone, and not on it, that the first enclosures do
+  not tell how much of the ball the face covers. For a ball of radius 1 and a cylinder of radius 2, this is where the
+  centre is less than about 2·10⁻³⁰ from the wall. This is a limit on time: more bits can give the right volume, but
+  only after many minutes.
 * The square root of a negative number.
 * Some tangent contacts so close that the kernel cannot determine on which side of each surface a point lies, such as a
   cylinder whose flat end just touches the side of another ([#2](https://github.com/netrondev/leancad/issues/2)).

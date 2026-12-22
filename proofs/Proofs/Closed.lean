@@ -153,11 +153,8 @@ theorem mul_spec {a b : Val} (ha : a.Fit) (hb : b.Fit) : (a * b).Fit ∧ (a * b)
 theorem wide_spec {x : Surd} (h : x.Fit) : wide x = true ↔ 1 < x.val := by
   rw [wide, Surd.lt_spec fit_one h, val_one]
 
-/-- `v.Told n` holds when `n` bits are enough for the integrals of `v`. -/
-def Told (v : Val) (n : ℕ) : Prop := ∀ t ∈ v.terms, ∀ x ∈ t.1.swings, x.Told n
-
-/-- A measure lies in its enclosure, at any number of bits that is enough to evaluate its integrals. -/
-theorem encloseTo_spec (n : ℕ) {a : Val} (h : a.Fit) (told : a.Told n) : (a.encloseTo n).Holds a.val := by
+/-- A measure lies in its enclosure, at any number of bits. -/
+theorem encloseTo_spec (n : ℕ) {a : Val} (h : a.Fit) : (a.encloseTo n).Holds a.val := by
   have ht : (if n = Iv.bits then Iv.pi else Iv.piTo n).Holds Real.pi := by split; exacts [Iv.pi_spec, Iv.piTo_spec n]
   unfold encloseTo
   simp only
@@ -187,7 +184,7 @@ theorem encloseTo_spec (n : ℕ) {a : Val} (h : a.Fit) (told : a.Told n) : (a.en
         · rw [ite_eq_right (mt (wide_spec hy.1).1 w), arc, ite_eq_right w]; exact Iv.acos_spec n s hy.2 (not_lt.1 w)
       have := ih _ _ (fun y k => hl y (List.mem_cons_of_mem _ k)) (Iv.holds_mulTo n hx one)
       rw [List.map_cons, List.prod_cons, ← mul_assoc]; exact this
-  have swings : ∀ (l : List Swing) (acc : Iv) (x : ℝ), (∀ y ∈ l, y.Fit ∧ y.Told n) → acc.Holds x →
+  have swings : ∀ (l : List Swing) (acc : Iv) (x : ℝ), (∀ y ∈ l, y.Fit) → acc.Holds x →
       (l.foldl (fun (acc : Iv) x => acc.mul (x.enclose n) n) acc).Holds (x * (l.map Swing.val).prod) := by
     intro l
     induction l with
@@ -195,42 +192,42 @@ theorem encloseTo_spec (n : ℕ) {a : Val} (h : a.Fit) (told : a.Told n) : (a.en
     | cons y l ih =>
       intro acc x hl hx
       have hy := hl y List.mem_cons_self
-      have := ih _ _ (fun y k => hl y (List.mem_cons_of_mem _ k)) (Iv.holds_mulTo n hx (Swing.enclose_spec hy.1 hy.2))
+      have := ih _ _ (fun y k => hl y (List.mem_cons_of_mem _ k)) (Iv.holds_mulTo n hx (Swing.enclose_spec (n := n) hy))
       rw [List.map_cons, List.prod_cons, ← mul_assoc]; exact this
   obtain ⟨l⟩ := a
-  suffices ∀ (l : List (Mono × Surd)) (acc : Iv) (x : ℝ), Fit ⟨l⟩ → Told ⟨l⟩ n → acc.Holds x →
+  suffices ∀ (l : List (Mono × Surd)) (acc : Iv) (x : ℝ), Fit ⟨l⟩ → acc.Holds x →
       (l.foldl (fun acc (t : Mono × Surd) => acc + t.1.arcs.foldl (fun (acc : Iv) x => acc.mul
         (if wide x then Iv.acosh (Iv.ofSurd x n) n else Iv.acos (Iv.ofSurd x n) n) n)
           (t.1.swings.foldl (fun (acc : Iv) x => acc.mul (x.enclose n) n)
             ((List.range t.1.pow).foldl (fun (acc : Iv) _ => acc.mul turn n) (Iv.ofSurd t.2 n)))) acc).Holds (x + total l) by
-    simpa [val] using this l (Iv.ofRat 0) 0 h told (by simpa using Iv.holds_ofRat 0)
+    simpa [val] using this l (Iv.ofRat 0) 0 h (by simpa using Iv.holds_ofRat 0)
   intro l
   induction l with
-  | nil => intro acc x _ _ hx; simpa [total] using hx
+  | nil => intro acc x _ hx; simpa [total] using hx
   | cons t l ih =>
-    intro acc x hl ht hx
+    intro acc x hl hx
     have h := hl t List.mem_cons_self
-    have p := arcs t.1.arcs _ _ h.2.1 (swings t.1.swings _ _ (fun y k => ⟨h.2.2 y k, ht t List.mem_cons_self y k⟩)
+    have p := arcs t.1.arcs _ _ h.2.1 (swings t.1.swings _ _ h.2.2
       (pows (List.range t.1.pow) _ _ (Iv.ofSurd_spec n h.1.real)))
-    have := ih _ _ (fun t k => hl t (List.mem_cons_of_mem _ k)) (fun t k => ht t (List.mem_cons_of_mem _ k)) (Iv.holds_add hx p)
+    have := ih _ _ (fun t k => hl t (List.mem_cons_of_mem _ k)) (Iv.holds_add hx p)
     have e : x + total (t :: l) = x + t.2.val * Real.pi ^ (List.range t.1.pow).length * (t.1.swings.map Swing.val).prod * (t.1.arcs.map arc).prod + total l := by
       simp only [total, Mono.val, List.map_cons, List.sum_cons, List.length_range]; ring
     rw [e, List.foldl_cons]; exact this
 
 /-- The enclosure used to decide signs contains the value. Where it still contains zero, the value is taken to be
-zero. -/
-theorem enclose_spec {a : Val} (h : a.Fit) (told : ∀ k ∈ [1, 3, 9], a.Told (k * Iv.bits)) : a.enclose.Holds a.val := by
+zero, except where an integral has a peak too narrow for it (`Val.reaches`). -/
+theorem enclose_spec {a : Val} (h : a.Fit) : a.enclose.Holds a.val := by
   unfold enclose
   simp only
   split
-  · exact encloseTo_spec _ h (by simpa using told 1 (by simp))
+  · exact encloseTo_spec _ h
   · rename_i b
     cases e : ([3, 9] : List ℕ).findSome? _ with
-    | none => exact encloseTo_spec _ h (by simpa using told 1 (by simp))
+    | none => exact encloseTo_spec _ h
     | some y =>
-      obtain ⟨k, hk, f⟩ := List.exists_of_findSome?_eq_some e
+      obtain ⟨k, -, f⟩ := List.exists_of_findSome?_eq_some e
       split at f
       · exact absurd f (by simp)
-      · rw [← Option.some.inj f]; exact encloseTo_spec _ h (told k (List.mem_cons_of_mem _ hk))
+      · rw [← Option.some.inj f]; exact encloseTo_spec _ h
 
 end LeanKernel.Val
