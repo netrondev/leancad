@@ -11,6 +11,7 @@ In this file we define the operations a user of the kernel builds solids with.
 * `Solid.block`, `Solid.ball`, `Solid.cylinder`, `Solid.frustum`, `Solid.ring`: primitive solids.
 * `Solid.extrude`, `Solid.revolve`: solids from outlines of straight edges.
 * `Solid.extrudePath`, `Solid.revolvePath`: solids from outlines with arcs and rational parabolas.
+* `Solid.solidly`: whether some four of some points are not coplanar.
 * `Solid.hull`: the convex hull of some points.
 * `Solid.sharply`, `Solid.shell`: offsets and shells.
 * `Solid.chamferAll`: the chamfers of a convex polyhedral solid.
@@ -584,8 +585,18 @@ def rounding (l : List (P2 × Surd)) : Res (P2 × List Leg) := do
   | Leg.to s :: rest => return (s, rest ++ [Leg.to s])
   | _ => throw "an outline of nothing"
 
-/-- `hull points` is the convex hull of `points`, which are not all in one plane. -/
+/-- `solidly l` holds when some four of the points in `l` are not coplanar. -/
+def solidly : List P3 → Bool
+  | [] => false
+  | p :: l => match l.find? (· != p) with
+    | none => false
+    | some q => match l.find? fun r => !((q - p).cross (r - p) == vec 0 0 0) with
+      | none => false
+      | some r => l.any fun s => !((q - p).dot ((r - p).cross (s - p))).isZero
+
+/-- `hull points` is the convex hull of `points`. It is refused where they are all in one plane, and so span no solid. -/
 def hull (points : List P3) : Solid :=
+  if !solidly points then refused "a hull of points that are all in one plane" else
   -- We remove duplicates by syntactic comparison. A pair of copies of one point spans no plane, however each is written.
   let points := points.foldl (fun acc p => if acc.any (fun q => decide (q = p)) then acc else p :: acc) ([] : List P3)
   let planes := (Brep.pairs points).flatMap fun (p, q) => points.filterMap fun r =>
@@ -601,7 +612,8 @@ def hull (points : List P3) : Solid :=
 def corners (a b : P3) : List P3 :=
   [a.x, b.x].flatMap fun x => [a.y, b.y].flatMap fun y => [a.z, b.z].map fun z => vec x y z
 
-/-- `slidHull points d` is the volume swept by a convex solid with vertices `points` as it translates by `d`. -/
+/-- `slidHull points d` is the volume swept by a convex solid with vertices `points` as it translates by `d`. A flat
+convex part sweeps a solid too, unless `d` is parallel to its plane, which is refused as `hull` does. -/
 def slidHull (points : List P3) (d : P3) : Solid := hull (points ++ points.map (· + d))
 
 /-! ### Placing -/

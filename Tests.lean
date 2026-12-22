@@ -365,6 +365,9 @@ def handChecks : List (String × Res Solid × Val) :=
      n (400 - 40 * (3 / 4) * 8 + 4 * (9 / 16) * (64 / 3))),
    ("a cube with a side that only touches an edge, grown", (prim ([(at_ 1 0 0, 10), (at_ 0 1 0, 10), (at_ 0 0 1, 10), (at_ (-1) 0 0, 0), (at_ 0 (-1) 0, 0), (at_ 0 0 (-1), 0), (at_ 1 1 0, 20)].map
          fun (n, d) => (Surf.plane n d, false)) (some ⟨(0, 0, 0), (10, 10, 10)⟩)).sharply 1 fun _ => false, n 1728),
+   ("the hull of a tetrahedron's corners", .ok (hull [at_ 0 0 0, at_ 1 0 0, at_ 0 1 0, at_ 0 0 1]), n (1 / 6)),
+   ("one a millionth as high", .ok (hull [at_ 0 0 0, at_ 1 0 0, at_ 0 1 0, vec 0 0 (ratio 1 1000000)]), n (1 / 6000000)),
+   ("a flat square slid out of its plane", .ok (slidHull [at_ 0 0 0, at_ 1 0 0, at_ 1 1 0, at_ 0 1 0] (at_ 1 1 1)), n 1),
    ("a cone that widens", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 1 2), n 7 * π),
    ("a cone that does neither", .ok (frustum (at_ 0 0 0) (at_ 0 0 3) 2 2), n 12 * π)]
 
@@ -403,6 +406,13 @@ def refusals : List (String × Res Solid) :=
    ("a bevel that grows until it is wider than its faces", (b 0 0 0 4 4 10).bevelledTo (fun p => p.x == 0 && p.y == 0) (fun _ => false) (fun p => .two (1 + p.z) 1)),
    ("a ball of radius 0", .ok (ball (at_ 0 0 0) 0)),
    ("a block less a cylinder of no length", .ok (b 0 0 0 1 1 1 \ c 0 0 0 0 0 0 1)),
+   ("the hull of no points", .ok (hull [])),
+   ("the hull of two points", .ok (hull [at_ 0 0 0, at_ 1 0 0])),
+   ("the hull of three points on a line", .ok (hull [at_ 0 0 0, at_ 1 0 0, at_ 2 0 0])),
+   ("the hull of a square's corners", .ok (hull [at_ 0 0 0, at_ 1 0 0, at_ 1 1 0, at_ 0 1 0])),
+   ("a block cut by the hull of two points", .ok (b 0 0 0 1 1 1 ∩ hull [at_ 0 0 0, at_ 1 0 0])),
+   ("a flat square slid within its plane", .ok (slidHull [at_ 0 0 0, at_ 1 0 0, at_ 1 1 0, at_ 0 1 0] (at_ 1 1 0))),
+   ("a loft of two squares in one plane", loft [at_ 0 0 0, at_ 4 0 0, at_ 4 4 0, at_ 0 4 0] [at_ 1 1 0, at_ 3 1 0, at_ 3 3 0, at_ 1 3 0]),
    ("a rim rounded wider than its cylinder", filleted tall (fun p => p.z == 10) 6),
    -- Its corner fillets are bounded by planes that are not faces, and do not move with the walls.
    ("a rounded pocket with its walls moved and not its planes between", do

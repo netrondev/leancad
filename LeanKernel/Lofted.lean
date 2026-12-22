@@ -23,6 +23,7 @@ its direction: to a vertex by a triangle, or to a parallel side by a trapezoid. 
 hull of both. Every wall must be planar and none concave. `Net.loft` handles the others. -/
 def loft (a b : List P3) : Res Solid := do
   let body := hull (a ++ b)
+  if let .refused why := body then throw why
   let .prim faces _ := body | throw "a loft of no body"
   -- `on l` is the number of the hull's faces that all the vertices `l` lie on.
   let on := fun (l : List P3) => (faces.filter fun (s, _) => l.all fun p => s.side p = 0).length

@@ -6,10 +6,15 @@ import Mathlib.Analysis.Convex.Hull
 /-!
 # Convex hulls of points
 
-In this file we prove that the solid `Solid.hull` builds from a list of points contains their convex hull. Each of its
-planes passes through three of the points and has every point on one side, and the solid keeps that side. So each point
-lies in the solid, and the solid, as an intersection of half-spaces, is convex. It follows that `Solid.slidHull`
-contains everything a convex solid with those vertices passes through as it translates.
+In this file we prove that the solid `Solid.hull` builds from a list of points that span a solid contains their convex
+hull. Each of its planes passes through three of the points and has every point on one side, and the solid keeps that
+side. So each point lies in the solid, and the solid, as an intersection of half-spaces, is convex. It follows that
+`Solid.slidHull` contains everything a convex solid with those vertices passes through as it translates.
+
+The kernel refuses points that span no solid, that is points of which no four are out of one plane (`Solid.solidly`),
+and a refused part has no points. So each statement takes the condition the kernel tests: `Solid.solidly points` for
+`hull`, and the same of the points and the points moved by `d` for `slidHull`. The corners of a tetrahedron, and those
+of a square with the square moved off its plane, meet it (`solidly_tetrahedron`, `solidly_slidSquare`).
 
 We do not prove the converse here, that no point outside the convex hull of the points lies in the solid.
 
@@ -20,9 +25,12 @@ We do not prove the converse here, that no point outside the convex hull of the 
 
 ## Main statements
 
-* `LeanKernel.hull_eq`: `Solid.hull` is an intersection of half-spaces, each containing all the points.
-* `LeanKernel.hull_holds`: the convex hull of the points lies in `Solid.hull`.
-* `LeanKernel.slidHull_holds`: each vertex, translated by any fraction of `d`, lies in `Solid.slidHull`.
+* `LeanKernel.hull_eq`: `Solid.hull` of points that span a solid is an intersection of half-spaces, each containing all
+  the points.
+* `LeanKernel.hull_holds`: the convex hull of points that span a solid lies in `Solid.hull`.
+* `LeanKernel.slidHull_holds`: each vertex, translated by any fraction of `d`, lies in `Solid.slidHull`, where the
+  points and the points moved by `d` span a solid.
+* `LeanKernel.solidly_tetrahedron`, `LeanKernel.solidly_slidSquare`: the conditions can be met.
 
 ## Tags
 
@@ -133,12 +141,12 @@ theorem plane_of {pts : List P3} (fit : ∀ x ∈ pts, x.Fit) {p q r : P3} (hp :
     have := sign_nonneg' (by rw [← v x mx]; exact of_decide_eq_true (List.all_eq_true.1 above _ (List.mem_map_of_mem mx)))
     rw [real_neg3, val_neg]; simp only [V3.dot] at this ⊢; linarith
 
-/-- `Solid.hull` is the intersection of the inner sides of planes, each of which has all the points on its inner
-side. -/
-theorem hull_eq {points : List P3} (fit : ∀ x ∈ points, x.Fit) :
+/-- `Solid.hull` of points that span a solid is the intersection of the inner sides of planes, each of which has all
+the points on its inner side. -/
+theorem hull_eq {points : List P3} (fit : ∀ x ∈ points, x.Fit) (hs : Solid.solidly points = true) :
     ∃ (L : List Surf) (box : Option Box), Solid.hull points = .prim (L.map (·, false)) box ∧
       ∀ pl ∈ L, ∃ n d, pl = Surf.plane n d ∧ Below points n d := by
-  refine ⟨_, _, rfl, ?_⟩
+  refine ⟨_, _, (ite_eq_right (by simp [hs]) : Solid.hull points = _).trans rfl, ?_⟩
   intro pl mpl
   have sub : ∀ x ∈ points.foldl (fun acc p => if acc.any (fun q => decide (q = p)) then acc else p :: acc) [], x ∈ points :=
     fun x m => (mem_keep (fun acc p => acc.any fun q => decide (q = p)) points [] m).resolve_left (by simp)
@@ -153,10 +161,10 @@ theorem hull_eq {points : List P3} (fit : ∀ x ∈ points, x.Fit) :
 /-- The side of a point relative to a plane is the sign of `n · v - d`. -/
 theorem plane_side {n : P3} {d : Surd} (v : V3 ℝ) : (Surf.plane n d).sideAt v = SignType.sign (n.real.dot v - d.val) := rfl
 
-/-- Every point of the convex hull of the points lies in `Solid.hull`. -/
-theorem hull_holds {points : List P3} (fit : ∀ x ∈ points, x.Fit) :
+/-- Every point of the convex hull of points that span a solid lies in `Solid.hull`. -/
+theorem hull_holds {points : List P3} (fit : ∀ x ∈ points, x.Fit) (hs : Solid.solidly points = true) :
     convexHull ℝ {y | ∃ x ∈ points, y = toR3 x.real} ⊆ (Solid.hull points).body := by
-  obtain ⟨L, box, e, hL⟩ := hull_eq fit
+  obtain ⟨L, box, e, hL⟩ := hull_eq fit hs
   rw [e]
   apply convexHull_min
   · rintro y ⟨x, mx, rfl⟩
@@ -175,16 +183,18 @@ theorem hull_holds {points : List P3} (fit : ∀ x ∈ points, x.Fit) :
     have e : d.val = s * d.val + t * d.val := by rw [← add_mul, hst, one_mul]
     nlinarith [mul_nonneg hs (neg_nonneg.2 A), mul_nonneg ht (neg_nonneg.2 B)]
 
-/-- Each vertex `x`, translated by `u d` for `0 ≤ u ≤ 1`, lies in `Solid.slidHull`. As that solid is convex, it contains
-everything a convex solid with these vertices passes through as it translates by `d`. -/
-theorem slidHull_holds {points : List P3} {d : P3} (fit : ∀ x ∈ points, x.Fit) (hd : d.Fit) {x : P3} (mx : x ∈ points)
+/-- Each vertex `x`, translated by `u d` for `0 ≤ u ≤ 1`, lies in `Solid.slidHull`, where the points and the points moved
+by `d` span a solid. As that solid is convex, it contains everything a convex solid with these vertices passes through
+as it translates by `d`. -/
+theorem slidHull_holds {points : List P3} {d : P3} (fit : ∀ x ∈ points, x.Fit) (hd : d.Fit)
+    (hs : Solid.solidly (points ++ points.map (· + d)) = true) {x : P3} (mx : x ∈ points)
     {u : ℝ} (u0 : 0 ≤ u) (u1 : u ≤ 1) : toR3 (x.real + d.real.smul u) ∈ (Solid.slidHull points d).body := by
   have f : ∀ y ∈ points ++ points.map (· + d), y.Fit := by
     intro y my
     rcases List.mem_append.1 my with m | m
     · exact fit y m
     · obtain ⟨z, mz, rfl⟩ := List.mem_map.1 m; exact fit_add3 (fit z mz) hd
-  apply hull_holds f
+  apply hull_holds f hs
   have a : toR3 x.real ∈ {y | ∃ x ∈ points ++ points.map (· + d), y = toR3 x.real} := ⟨x, List.mem_append_left _ mx, rfl⟩
   have b : toR3 (x + d).real ∈ {y | ∃ x ∈ points ++ points.map (· + d), y = toR3 x.real} :=
     ⟨x + d, List.mem_append_right _ (List.mem_map_of_mem mx), rfl⟩
@@ -192,5 +202,14 @@ theorem slidHull_holds {points : List P3} {d : P3} (fit : ∀ x ∈ points, x.Fi
   convert this using 1
   rw [real_add]
   funext i; fin_cases i <;> simp [toR3, V3.smul, add_x, add_y, add_z] <;> ring
+
+/-- The corners of a tetrahedron span a solid, so `hull_holds` applies to them. -/
+theorem solidly_tetrahedron : Solid.solidly [vec 0 0 0, vec 1 0 0, vec 0 1 0, vec 0 0 1] = true := by decide +kernel
+
+/-- The corners of a unit square in `z = 0`, with the square moved by `(0, 0, 1)`, span a solid, so `slidHull_holds`
+applies to them. -/
+theorem solidly_slidSquare :
+    let square := [vec 0 0 0, vec 1 0 0, vec 1 1 0, vec 0 1 0]
+    Solid.solidly (square ++ square.map (· + vec 0 0 1)) = true := by decide +kernel
 
 end LeanKernel

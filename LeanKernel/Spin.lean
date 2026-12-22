@@ -58,15 +58,6 @@ def cornersOf (sides : List (P3 × Surd)) : List P3 :=
     let p := ((v.cross w).smul du + (w.cross u).smul dv + (u.cross v).smul dw).smul (1 / det)
     if inside p then some p else none).foldl (fun acc p => if acc.contains p then acc else acc ++ [p]) []
 
-/-- `solidly l` holds when some four of the points in `l` are not coplanar. -/
-def solidly : List P3 → Bool
-  | [] => false
-  | p :: l => match l.find? (· != p) with
-    | none => false
-    | some q => match l.find? fun r => !((q - p).cross (r - p) == vec 0 0 0) with
-      | none => false
-      | some r => l.any fun s => !((q - p).dot ((r - p).cross (s - p))).isZero
-
 /-- `spinSides sides c a` is the region swept by the convex polyhedron bounded by `sides` in a full revolution about the
 line through `c` in the direction `a`. -/
 def spinSides (sides : List (P3 × Surd)) (c a : P3) : Res Solid := do

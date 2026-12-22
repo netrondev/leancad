@@ -130,8 +130,8 @@ The following are proved in `proofs/`, using only Lean's three standard axioms.
   $\int \sqrt{a h^2 + b h + c}\,dh$. `ringTo_spec` proves the same for the area of a torus and part of its volume.
   That these areas are given by those integrals is not proved.
 * `hull_holds`, `slidHull_holds`: the solid that `hull` builds contains the convex hull of its points, and the solid
-  that `slidHull` builds contains every position a vertex passes through as it slides. That neither contains more than
-  this is not yet proved.
+  that `slidHull` builds contains every position a vertex passes through as it slides, wherever these are not refused for
+  lying in one plane (`solidly`). That neither contains more than this is not yet proved.
 * `same_plane`, `same_sphere`, `same_cyl`, `same_cone`, `same_torus`: when `Surf.same` finds that two such surfaces
   coincide, every point lies on the same side of both, or, for two planes it reports as facing opposite ways, on
   opposite sides.
