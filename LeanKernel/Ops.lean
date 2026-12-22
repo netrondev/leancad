@@ -424,9 +424,9 @@ def odd : Nat → List Solid → Solid
 the start. The functions `flat` and `round` give what a convex planar part and an arc's cap each become.
 
 Where every cap is clear of all the other edges, the edges bound a polygon, and each cap lies inside it or outside
-it, to be cut or added. The polygon's orientation decides which. Otherwise nothing is determined about how they lie,
-and nothing needs to be. A point is inside the outline if it is inside an odd number of the caps and of the triangles
-from one vertex to each edge. -/
+it, to be cut or added. The polygon's orientation decides which, if it has area. Otherwise nothing is determined about
+how they lie, and nothing needs to be. A point is inside the outline if it is inside an odd number of the caps and of
+the triangles from one vertex to each edge. -/
 def within (start : P2) (legs : List Leg) (flat : List P2 → Solid) (round : Cap → Solid) : Solid :=
   let starts := start :: legs.map Leg.stop
   let corners := starts.foldr (fun p acc => if acc.head? == some p then acc else p :: acc) ([] : List P2)
@@ -443,8 +443,9 @@ def within (start : P2) (legs : List Leg) (flat : List P2 → Solid) (round : Ca
       let (s, t) := if turn then (b, a) else (a, b)
       some ((a, b), some (turn, ⟨Conic.blend s p t w2, s, t, .inr (p, w2)⟩))
   let caps := all.zipIdx.filterMap fun ((_, x), i) => x.map (i, ·)
-  if caps.all fun (i, _, cap) => all.zipIdx.all fun ((side, _), j) => i == j || cap.clear side then
-    let twice := (sides corners).foldl (fun acc (a, b) => acc + (a.1 * b.2 - a.2 * b.1)) (0 : Surd)
+  let twice := (sides corners).foldl (fun acc (a, b) => acc + (a.1 * b.2 - a.2 * b.1)) (0 : Surd)
+  -- Where the corners enclose no area, as the one corner of a whole circle, they do not tell which way the outline turns.
+  if !twice.isZero && caps.all fun (i, _, cap) => all.zipIdx.all fun ((side, _), j) => i == j || cap.clear side then
     let (added, cut) := caps.partition fun (_, turn, _) => turn == (twice.sign ≥ 0)
     cuts (unions ((convexParts corners.length (ccw corners)).map flat ++ added.map fun (_, _, cap) => round cap))
       (cut.map fun (_, _, cap) => round cap)

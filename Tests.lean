@@ -344,6 +344,8 @@ def handChecks : List (String × Res Solid × Val) :=
    ("a disc but for a third, less its middle", .ok (extrudePath (gap 10 1) clip 0 1), n 50 * π),
    ("a disc of two arcs, drawn clockwise", .ok (extrudePath (p 5 0) [.arc o false (p (-5) 0), .arc o false (p 5 0)] 0 1), n 25 * π),
    ("a disc of one arc", .ok (extrudePath (p 5 0) [.arc o true (p 5 0)] 0 1), n 25 * π),
+   ("a disc of one arc, drawn clockwise", .ok (extrudePath (p 5 0) [.arc o false (p 5 0)] 0 1), n 25 * π),
+   ("a ring of one arc, drawn clockwise", revolvePath (p 4 0) [.arc (p 3 0) false (p 4 0)], n 6 * π * π),
    ("half a disc with a slot beyond its chord", .ok (extrudePath (p 5 0) slot 0 1), n (25 / 2) * π - n 6),
    ("three quarters of a disc about an axis out of it",
      revolvePath (p 20 10) [.arc (p 20 0) true (p 30 0), .to (p 20 0), .to (p 20 10)],
