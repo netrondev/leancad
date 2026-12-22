@@ -130,8 +130,11 @@ def spinSides (sides : List (P3 × Surd)) (c a : P3) : Res Solid := do
       (span lo hi (sides.map fun (m', e) => (m'.dot f - e, m'.dot g))).map fun (l, h) =>
         (k * k / np2, -(2 * k * m.dot a / np2), m.dot a * m.dot a / np2, l, h)
   let axis := (span lo hi (sides.map fun (m, e) => (m.dot c - e, m.dot a))).toList.map fun (l, h) => slab l h
-  let outer := turns.map fun (p, q, s, l, h) => piece p q s l h
-  let inner := axis ++ (turns ++ cones).map fun (p, q, s, l, h) => slab l h \ piece p q s l h
+  -- An edge or a face that the axis lies in sweeps nothing at its heights but the axis, and has no surface.
+  let onAxis := fun ((p, q, s, _, _) : Surd × Surd × Surd × Surd × Surd) => p.isZero && q.isZero && s.isZero
+  let outer := (turns.filter (!onAxis ·)).map fun (p, q, s, l, h) => piece p q s l h
+  let inner := axis ++ (turns ++ cones).map fun (p, q, s, l, h) =>
+    if onAxis (p, q, s, l, h) then slab l h else slab l h \ piece p q s l h
   return unions outer ∩ unions inner
 
 /-- `spin s c a` is the region swept by `s`, a union of convex polyhedra, in a full revolution about the line through

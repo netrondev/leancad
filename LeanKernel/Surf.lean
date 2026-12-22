@@ -711,7 +711,7 @@ def Surf.told : Surf → String
   | .cyl c a r2 => s!"a cylinder (about {c} along {a}, r² = {r2})"
   | .cone c a k2 => s!"a cone (from {c} along {a}, tan² = {k2})"
   | .torus c a R r => s!"a torus (about {c} along {a}, {R} and {r})"
-  | s => s!"a {s.kind}"
+  | s => s!"{if "aeiou".contains s.kind.front then "an" else "a"} {s.kind}"
 
 /-- `roomy l` is whether the half-planes `l`, each `x a + y b ≤ d`, leave room between them, that is, whether some
 point lies strictly inside all of them. We eliminate one of the two coordinates pairwise, and then the other. -/

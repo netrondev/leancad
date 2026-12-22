@@ -8,6 +8,7 @@ and intersection.
 
 ## Main definitions
 
+* `LeanKernel.Surf.proper`: whether a surface's numbers are those of a surface of its kind, and its polynomial varies.
 * `LeanKernel.Solid`: the recipe.
 * `LeanKernel.Solid.holds`: whether a recipe contains a point.
 * `LeanKernel.Solid.placed`: a recipe moved and scaled by a frame.
@@ -20,6 +21,53 @@ CSG, solid, union, intersection, difference
 -/
 
 namespace LeanKernel
+
+/-! ### Proper surfaces -/
+
+/-- `s.frame` is the point the surface `s` is placed at, and the vectors it is drawn along. A plane is placed at the
+origin, along its normal. -/
+def Surf.frame : Surf → P3 × List P3
+  | .plane n _ => (vec 0 0 0, [n])
+  | .sphere c _ => (c, [])
+  | .cyl c a _ | .cone c a _ | .torus c a .. | .quad c a .. | .spun c a _ | .lathe c a .. => (c, [a])
+  | .tube c u w | .trough c u w | .wall c u w _ | .plate c u w _ => (c, [u, w])
+  | .horn c u w m | .egg c u w m | .husk c u w m .. | .saddle c u w m | .eave c u w m | .bead c u w m _ =>
+    (c, [u, w, m])
+
+/-- `s.varies` holds when the polynomial of the surface `s` is shown not to be constant: along some line through the
+point `s` is placed at, along one of its vectors, a coordinate axis, or one of its vectors plus or minus a coordinate
+axis, it is a polynomial of positive degree. Its gradient is then not zero everywhere. -/
+def Surf.varies (s : Surf) : Bool :=
+  let (o, l) := s.frame
+  let axes := [vec 1 0 0, vec 0 1 0, vec 0 0 1]
+  (l ++ axes ++ l.flatMap fun v => axes.flatMap fun e => [v + e, v - e]).any fun d => (s.onLine o d).c.length > 1
+
+/-- `s.proper` holds when the numbers of the surface `s` are those of a surface of its kind, and its polynomial is not
+constant. Its vectors are not zero and span what they are said to, the semi-axes of an ellipsoid are perpendicular, its
+radii and the slope of a cone are positive, and its polynomial varies (`Surf.varies`). This does not make its zero set a
+surface: that of a proper turned conic or turned cubic can still be empty, a line, or a surface its polynomial only
+touches. Every surface of a solid that the kernel accepts is proper (`Solid.no`). -/
+def Surf.proper (s : Surf) : Bool :=
+  let pos := fun (x : Surd) => x.sign > 0
+  let spans := fun (u w : P3) => !(u.cross w).isZero
+  (match s with
+    | .plane .. => true
+    | .sphere _ r2 => pos r2
+    | .cyl _ a r2 => !a.isZero && pos r2
+    | .cone _ a k2 => !a.isZero && pos k2
+    -- A lemon is the part of the disc across the axis, so its disc must cross it.
+    | .torus _ a R r => !a.isZero && !R.isZero && pos r && (pos R || pos (r + R))
+    -- Somewhere along the axis, `p + q h + s h²` is positive.
+    | .quad _ a p q s => !a.isZero && (pos s || pos (q * q - 4 * p * s) || s.isZero && pos p)
+    | .tube _ u w | .trough _ u w | .wall _ u w _ => spans u w
+    | .horn _ u w m | .saddle _ u w m => !(u.dot (w.cross m)).isZero
+    -- An ellipsoid's semi-axes are perpendicular.
+    | .egg _ u v w => !(u.dot (v.cross w)).isZero && (u.dot v).isZero && (v.dot w).isZero && (w.dot u).isZero
+    | .husk _ u _ w .. => !u.isZero && !w.isZero
+    | .plate _ u w s => spans u w && pos s
+    | .eave _ u w a | .bead _ u w a _ => spans u w && !a.isZero
+    | .spun _ a _ => !a.isZero
+    | .lathe _ a _ v w _ => !a.isZero && !(v.1 * w.2 - v.2 * w.1).isZero) && s.varies
 
 inductive Solid where
   /-- The points inside every surface, or outside those marked `true`. The box contains all of it. -/
@@ -126,9 +174,11 @@ def boxes : Solid → List Box
   | .union a b | .inter a b | .diff a b => a.boxes ++ b.boxes
   | .refused _ => []
 
-/-- `s.no` is the reason why `s` is not a solid, if any part of it was refused. -/
+/-- `s.no` is the reason why `s` is not a solid, if any part of it was refused or is bounded by a surface that is not
+proper (`Surf.proper`). -/
 def no : Solid → Option String
-  | .prim .. => none
+  | .prim sides _ => (sides.find? fun (s, _) => !s.proper).map fun (s, _) =>
+    s!"{s.told} whose numbers are not those of a surface of its kind"
   | .union a b | .inter a b | .diff a b => a.no <|> b.no
   | .refused why => some why
 

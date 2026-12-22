@@ -155,7 +155,7 @@ def turnedSlab (s : Surf) (p q : P2) (t : Surd) : Res Solid := do
     -- We take a sector of the tube's cross-section, counter-clockwise from `p` to `q`, of at most half a revolution.
     let o := vec 0 0 0; let z := vec 0 0 1
     let (lo, hi) := if t.sign > 0 then (r, r + t) else (r + t, r)
-    let round := (Surf.torus o z R hi, false) :: (if lo.sign > 0 then [(Surf.torus o z R lo, true)] else [])
+    let round := (Surf.torus o z R hi, false) :: (if lo.sign > 0 && (R + lo).sign > 0 then [(Surf.torus o z R lo, true)] else [])
     return between [((R, 0), p), (q, (R, 0))] round [(R, 0)] hi
   | _ => throw "not a turned face's section"
 
@@ -216,7 +216,8 @@ def slab (f : Face) (loops : List (List Coedge)) (t : Surd) (inward : Bool) : Re
     if all.isEmpty then
       let (lo, hi) := if along then (r, r + t) else (r - t, r)
       let whole := fun (r : Surd) => prim [(.torus c a R r, false)] (some ((Box.point c).grow (up (R + r))))
-      return if lo.sign > 0 then whole hi \ whole lo else whole hi
+      -- Nothing is left inside where the tube is gone, or a lemon's disc no longer crosses the axis.
+      return if lo.sign > 0 && (R + lo).sign > 0 then whole hi \ whole lo else whole hi
     turned c a t' along all
   | .cyl c a _ | .cone c a _ => turned c a t' along all
   | .quad .. | .husk .. =>

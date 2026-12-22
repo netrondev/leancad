@@ -149,6 +149,8 @@ The following are proved in `proofs/`, using only Lean's three standard axioms.
 * `ends_flat`, `on_line`: between two planar faces, a chamfer given by two lengths ends that far along each face, and
   one given by a length and an angle ends on the second face's line through the edge.
 * `solidly_spec`: when `solidly` holds, four of the points are not coplanar.
+* `Spec.accepted_surfaces`: each surface of a recipe that `Solid.no` accepts is zero on no open set, and has a point
+  where the gradient of its polynomial is not zero. This assumes that the recipe's numbers are `Fit`.
 * `quad_poly`, `cyl_poly`, `cone_poly`: the surfaces that bound a full rotation of a solid with planar faces are exactly
   $\rho^2 = p + q h + s h^2$ about the axis: a quadric of revolution in general, a cylinder where this is constant, and a
   cone where it is a perfect square.
@@ -471,4 +473,7 @@ approximate ([#10](https://github.com/netrondev/leancad/issues/10), item 2).
   where the ellipse's normals meet.
 * A fillet or chamfer wider than the adjacent faces, an empty outline, a ball or cone of zero size, and any solid whose
   computed boundary does not close.
+* A surface whose numbers are not those of a surface of its kind (`Surf.proper`), such as a plane with no normal, a
+  cylinder of no radius, a cone of no slope, a torus grown by minus its tube, or an ellipsoid whose semi-axes are not
+  perpendicular.
 

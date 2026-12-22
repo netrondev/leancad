@@ -261,7 +261,8 @@ def ccw (l : List P2) : List P2 :=
 /-- `extrude outline lo hi` is the outline in the plane `z = lo`, extruded up to `z = hi`. -/
 def extrude (outline : List P2) (lo hi : Surd) : Solid :=
   unions ((convexParts outline.length (ccw outline)).map fun part =>
-    let walls := (sides part).map fun (a, b) =>
+    -- A point the outline repeats is the end of no side.
+    let walls := ((sides part).filter fun (a, b) => a != b).map fun (a, b) =>
       let n := vec (b.2 - a.2) (a.1 - b.1) 0
       (Surf.plane n (n.dot (vec a.1 a.2 0)), false)
     let boxes := part.map fun p => (Box.point (vec p.1 p.2 lo)).join (Box.point (vec p.1 p.2 hi))
@@ -269,14 +270,15 @@ def extrude (outline : List P2) (lo hi : Surd) : Solid :=
       (match boxes with | b :: rest => some (rest.foldl Box.join b) | [] => none))
 
 /-- `turnedSide a b` is the region left of the line from `a` to `b`, in points `(ρ, z)`, revolved about the z axis.
-It is given as a surface and whether the region is outside it, and it is `none` where the line is the axis. -/
+It is given as a surface and whether the region is outside it, and it is `none` where the line is the axis, or where
+`a` and `b` are one point and there is no line. -/
 def turnedSide (a b : P2) : Option (Surf × Bool) :=
   let z := vec 0 0 1
   -- The region is `α ρ + β z ≤ γ`.
   let α := b.2 - a.2
   let β := a.1 - b.1
   let γ := α * a.1 + β * a.2
-  if α.isZero then some (Surf.plane (vec 0 0 β) γ, false)
+  if α.isZero then (if β.isZero then none else some (Surf.plane (vec 0 0 β) γ, false))
   else if β.isZero then
     -- Beyond the axis it constrains nothing.
     if a.1.sign ≤ 0 then none else some (Surf.cyl (vec 0 0 0) z (a.1 * a.1), α.sign < 0)
@@ -658,8 +660,8 @@ def Surf.out (s : Surf) (t : Surd) : Res (Option Surf) := do
     return some (.cone (c - a.smul (t / sin)) a k2)
   | .torus c a R r =>
     let r := r + t
-    if r.sign ≤ 0 then return none
-    return some (.torus c a R r)
+    -- A lemon is gone where its disc no longer crosses the axis.
+    return if r.sign ≤ 0 || (R + r).sign ≤ 0 then none else some (.torus c a R r)
   | .husk c u v w long s => return some (← Surf.huskOut c u v w long s t)
   | .plate c u w s =>
     let s := s + t / (← rootOf "a plate's half axis" (u.dot u))
