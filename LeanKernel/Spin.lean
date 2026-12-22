@@ -20,6 +20,7 @@ and either outside the surface some edge or face sweeps or at a height where the
 * `LeanKernel.Solid.flatSides`: the half-spaces of a solid bounded by planes alone.
 * `LeanKernel.Solid.cornersOf`: the vertices of a polyhedron given by its half-spaces.
 * `LeanKernel.Solid.spinSides`, `LeanKernel.Solid.spin`: the region swept in a full revolution.
+* `LeanKernel.Solid.spansPlane`: whether some three of some points are not on one line.
 * `LeanKernel.Solid.turn`: the region swept in a rotation between two angles.
 
 ## Tags
@@ -154,6 +155,13 @@ the faces it faces away from, and what lies behind where it leaves is within the
 the earlier one rotated, the swept region is all of that part's full revolution.
 -/
 
+/-- `spansPlane l` holds when some three of the points in `l` are not on one line. -/
+def spansPlane : List P3 → Bool
+  | [] => false
+  | p :: l => match l.find? (· != p) with
+    | none => false
+    | some q => l.any fun r => !((q - p).cross (r - p) == vec 0 0 0)
+
 /-- `turnWay a l co si v` is the vector `v` rotated about `a` by the angle with cosine `co` and sine `si`, where `l` is
 the length `|a|`. This is Rodrigues' rotation formula. -/
 def turnWay (a : P3) (l co si : Surd) (v : P3) : P3 :=
@@ -161,7 +169,8 @@ def turnWay (a : P3) (l co si : Surd) (v : P3) : P3 :=
 
 /-- `turn s c a start stop` is the region swept by `s`, a union of convex polyhedra, as it rotates right-handed about
 the line through `c` in the direction `a`, from its position rotated by the angle `start` to its position rotated by the
-angle `stop`, each given by its cosine and sine. Where the two angles coincide, it is a full revolution. -/
+angle `stop`, each given by its cosine and sine. Where the two angles coincide, it is a full revolution. A flat part,
+such as a square, sweeps a solid as well. -/
 def turn (s : Solid) (c a : P3) (start stop : Surd × Surd) : Res Solid := do
   let aa := a.dot a
   if aa.isZero then throw "a line with no way"
@@ -203,9 +212,12 @@ def turn (s : Solid) (c a : P3) (start stop : Surd × Surd) : Res Solid := do
         let rays := more ++ [q]
         rays.zip rays.tail
   let one := fun (sides : List (P3 × Surd)) => do
+    -- A piece of a solid part that is only a face of it lies on another piece, which sweeps all it does, so it is left
+    -- out. Every piece of a flat part is flat, and is kept where it spans a plane.
+    let kept := if solidly (cornersOf sides) then solidly else spansPlane
     let parts ← (pieces sides).filterMapM fun (p, q) => do
       let piece := sides ++ [past p, before q]
-      if !solidly (cornersOf piece) then return none
+      if !kept (cornersOf piece) then return none
       let whole ← spinSides piece c a
       let mid := p + q
       let facing := fun ((n, _) : P3 × Surd) => (((n.cross a).dot mid).sign : Int)

@@ -250,6 +250,11 @@ def arch (n : P3) (d : Surd) : Res Solid := do
   let wall ← cubicWall (vec 0 0 0) (vec 0 3 0) (vec 3 3 0) (vec 3 0 0) (vec 0 0 1) (vec (3 / 2) 1 0)
   return prim [wall, (.plane (vec 0 (-1) 0) 0, false), (.plane (vec 0 0 (-1)) 0, false), (.plane n d, false)] (some ⟨(0, 0, 0), (3, 3, 2)⟩)
 
+/-- The flat part of the plane `y = 0` between the heights 0 and 1 and the lines `x = lo` and `x + slope z = hi`. -/
+def upright (lo hi slope : Int) : Solid :=
+  prim ([(at_ 0 1 0, 0), (at_ 0 (-1) 0, 0), (at_ 0 0 1, 1), (at_ 0 0 (-1), 0), (at_ (-1) 0 0, -lo), (at_ 1 0 slope, hi)].map
+    fun ((n, d) : P3 × Int) => (Surf.plane n (Surd.ofRat d), false)) (some ⟨(lo, 0, 0), (hi, 0, 1)⟩)
+
 /-- Volumes worked out by hand. -/
 def handChecks : List (String × Res Solid × Val) :=
   let leaning : Solid := prim [(.cyl (vec 0 0 0) (vec 0 0 1) 9, false), (.plane (vec (-1) 0 (-1)) 10, false), (.plane (vec (-1) 0 1) 0, false)]
@@ -352,6 +357,11 @@ def handChecks : List (String × Res Solid × Val) :=
    -- This is the part of the disc past the axis, revolved. From `z` up it is `π ∫ (√(25 - z²) - 3)² dz`, up to 4.
    ("a lemon's top", .ok (ring (at_ 0 0 0) up (-3) 5 ∩ b (-9) (-9) 3 9 9 9),
      π * (n (34 - 37 / 3) - n 75 * (Val.acos (Surd.ofRat (3 / 5)) - Val.acos (Surd.ofRat (4 / 5))))),
+   ("a square turned a quarter about an axis in its plane, a unit from it", (upright 1 2 0).turn (at_ 0 0 0) up (1, 0) (0, 1), n (3 / 4) * π),
+   ("that square turned a half", (upright 1 2 0).turn (at_ 0 0 0) up (1, 0) (-1, 0), n (3 / 2) * π),
+   ("a triangle with a side on the axis, turned a quarter", (upright 0 1 1).turn (at_ 0 0 0) up (1, 0) (0, 1), n (1 / 12) * π),
+   -- Its nearest point to the axis is 1 out, and its farthest `√2`.
+   ("a square turned a quarter about an axis beside its plane", (upright 0 1 0).turn (at_ 0 (-1) 0) up (1, 0) (0, 1), n (1 / 4) * π),
    ("three quarters of a cylinder", .ok (sector (c 0 0 0 0 0 1 2) 0 (-1)), n 3 * π),
    -- This is a post drafted outward with `tan = 15/8`. At height `z` it is `1 + 15/4 z` wide, starting at `-15/8 z`.
    ("a post leaned far out, and a bar it comes to", do return (← (b 0 0 0 1 1 10).drafted (fun s => match s with | .plane n _ => n.z.isZero | _ => false)
