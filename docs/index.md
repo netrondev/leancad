@@ -429,8 +429,8 @@ its own, built the same way:
 
 * A plane parallel to a torus's axis is an `Along` without `e`: by the tube's angle $φ$, the curve is at
   $z = r \sin φ$ along the axis, at the plane's distance $K$ from the axis across it, and at
-  $w = \pm\sqrt{(R + r \cos φ)^2 - K^2}$ along the plane. But `Along.place` and the exact `turnsAbout` take `e` to be
-  a cylinder's, so the two cases must first be told apart.
+  $w = \pm\sqrt{(R + r \cos φ)^2 - K^2}$ along the plane. But `Along.place` takes `e` to be a cylinder's, so the two
+  cases must first be told apart.
 * A cylinder parallel to a torus's axis, also by the tube's angle: the distance across to the cylinder's axis is
   $(\rho^2 + δ^2 - \rho_c^2) / 2δ$ with $\rho = R + r \cos φ$, and $w^2$ is $\rho^2$ minus its square, of degree four in
   $\cos φ$. Its vertices are then roots of a quartic, in `Alg` rather than `Surd`: either `Turn` over `Alg`, or the

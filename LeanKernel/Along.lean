@@ -16,7 +16,7 @@ exactly, by the roots of a polynomial in the tangent of half the angle.
 * `LeanKernel.Along.at`, `LeanKernel.Along.way`: the point and the tangent of a curve at an angle, on either root.
 * `LeanKernel.Along.backs`: the angles where the two roots of a curve coincide.
 * `LeanKernel.Along.next`: the first corner reached from an angle along a root.
-* `LeanKernel.Along.box`, `LeanKernel.Along.arcBox`: boxes containing a curve or a piece of it.
+* `LeanKernel.Along.box`: a box containing a curve.
 
 ## Tags
 
@@ -345,34 +345,5 @@ def Along.next (corners : List (Turn × Option Bool)) (pos : Turn) (high : Bool)
   let at_ := fun (x : Turn) => (x.1 - pos.1).isZero && (x.2 - pos.2).isZero
   let key := fun (x : Turn) => if at_ x then some (false, (1 : Surd)) else Turn.ahead pos high x
   (firstBy (key ·.1) (corners.filter fun (_, h) => h.all (· == high))).map (·.1)
-
-/-- `a.arcBox high x y` is a box that contains the piece of the curve on the higher or the lower root from the angle `x`
-to the angle `y`, in the direction the curve goes along that root. -/
-def Along.arcBox (a : Along) (high : Bool) (x y : Turn) : V3 Iv :=
-  let of : Surd → Iv := Iv.ofSurd
-  -- The cosine and the sine over the piece range between their values at its ends, and reach `1` or `-1` where the
-  -- piece passes one of the angles `0`, `π/2`, `π` and `3π/2` at which they do.
-  let to := Turn.ahead x high y
-  let passes := fun (t : Turn) => match Turn.ahead x high t, to with
-    | some k, some l => !Turn.before l k
-    | _, none => true
-    | none, _ => true
-  let span := fun (u v : Surd) (top bottom : Bool) =>
-    let (i, j) := (of u, of v)
-    (⟨if bottom then -1 else min i.lo j.lo, if top then 1 else max i.hi j.hi⟩ : Iv)
-  let c := span x.1 y.1 (passes (1, 0)) (passes (-1, 0))
-  let s := span x.2 y.2 (passes (0, 1)) (passes (0, -1))
-  let (n, mx, my, xx, yy, xy) := a.mean
-  let m := of n + of mx * c + of my * s + of xx * c * c + of yy * s * s + of xy * c * s
-  let w : Iv := match a.root with
-    | none => ⟨0, 0⟩
-    | some (p, q, r) =>
-      let d := of p * c * c + of q * c + of r
-      let (lo, hi) := (if d.lo > 0 then Iv.sqrtLo d.lo else 0, if d.hi > 0 then Iv.sqrtHi d.hi else 0)
-      if high then ⟨lo, hi⟩ else ⟨-hi, -lo⟩
-  let z := m + w
-  V3.of a.c + match a.flare with
-    | none => (V3.of a.e).smul c + (V3.of a.f).smul s + (V3.of a.k).smul z
-    | some h => ((V3.of a.e).smul c + (V3.of a.f).smul s + (V3.of a.k).smul (of h)).smul z
 
 end LeanKernel

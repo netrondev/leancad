@@ -264,68 +264,6 @@ def turnAbout (a : P3) (c : Coedge) : Val :=
   | some (_, u, w) => if (a.dot (u.cross w)).sign < 0 then -c.sweep else c.sweep
   | none => 0
 
-/-- `turnsAbout c a l` is the angle through which the loop `l` turns about the axis through `c` along `a`, a whole
-number of revolutions. We add up each edge from one end to the other. A line on a cone does not turn about its axis. A
-plane meets each line through the axis at most once, so a conic on it turns about the axis in one direction, the one it
-starts in, and a closed conic goes around the axis as it goes around its own centre. An arc goes from each of its knots
-to the next, which are less than half a revolution apart. -/
-def turnsAbout (c a : P3) (l : List Coedge) : Res Val := do
-  let len ← rootOf "an axis" (a.dot a)
-  let flat := fun (p : P3) => let d := p - c; d.smul (a.dot a) - a.smul (d.dot a)
-  -- The angle about the axis from one point to another, in the direction `ccw` (`true` for counter-clockwise), or, with
-  -- `none`, the one of less than half a revolution.
-  let angle := fun (p q : P3) (ccw : Option Bool) => do
-    let (p, q) := (flat p, flat q)
-    let l ← rootOf "a place about an axis" (p.dot p * q.dot q)
-    let (co, si) := (p.dot q / l, (p.cross q).dot a / (l * len))
-    return match ccw with
-      | some true => Coedge.angle (1, 0) (co, si)
-      | some false => -Coedge.angle (1, 0) (co, -si)
-      | none => if si.isZero && co.sign > 0 then 0 else if si.sign < 0 then -Coedge.angle (1, 0) (co, -si) else Coedge.angle (1, 0) (co, si)
-  return Val.sum (← l.mapM fun e => do
-    match e.edge.curve with
-    | .line .. => return 0
-    | .crossed _ _ al =>
-      -- About its own axis, it turns through the angle between its ends.
-      let some (.on x y r _, .on x' y' _ _) := e.edge.ends | throw "a crossing with no ends"
-      let sign : Val := if e.fwd then 1 else -1
-      if al.k.parallel a && ((al.c - c).cross a).isZero then
-        let v := if r then Coedge.angle (x, y) (x', y') else -Coedge.angle (x', y') (x, y)
-        return (if (al.k.dot a).sign > 0 then v else -v) * sign
-      -- About another axis, a piece that lies on one side of a plane through the axis turns about it by less than half a
-      -- revolution, so by the angle from one end to the other. Otherwise we bisect it. Past a fixed number of bisections
-      -- the edge is refused rather than measured wrongly.
-      let rec part (fuel : Nat) (s t : Turn) : Res Val := do
-        let (some p, some q) := (al.at s.1 s.2 r, al.at t.1 t.2 r) | throw "a crossing's piece that is not there"
-        let box := al.arcBox r s t - V3.of c
-        let across := box.smul (Iv.ofSurd (a.dot a)) - (V3.of a).smul (box.dot (V3.of a))
-        if (across.dot (V3.of (flat p))).lo > 0 && (across.dot (V3.of (flat q))).lo > 0 then return ← angle p q none
-        let some m := (if r then between s t else between t s) | throw "no place found within a crossing's piece"
-        match fuel with
-        | 0 => throw "how far a crossing turns about an axis it comes too near is not told"
-        | fuel + 1 => return (← part fuel s m) + (← part fuel m t)
-      return (← part 64 (x, y) (x', y')) * sign
-    | .traced g =>
-      let (some (.t s, .t t), some (p, q)) := (e.edge.ends, e.ends) | throw "an arc with no ends"
-      let (some s, some t) := (s.rat?, t.rat?) | throw "a place on an arc that is not told by a fraction"
-      let inner := (g.knots.zipIdx.filter fun (_, i) => s < i && (i : Rat) < t).map (·.1.1)
-      let pts := p :: (if e.fwd then inner else inner.reverse) ++ [q]
-      return Val.sum (← (pts.zip (pts.drop 1)).mapM fun (x, y) => angle x y none)
-    | g =>
-      match e.ends, e.ways with
-      | some (p, q), some (u, v) =>
-        -- Its direction about the axis, from its direction at the start, or else at the end.
-        let spin := fun (x w : P3) => ((x - c).cross w).dot a
-        let s := if (spin p u).isZero then spin q v else spin p u
-        if s.isZero then throw "an edge that goes along its axis's plane at both ends is not measured"
-        angle p q (some (s.sign > 0))
-      | _, _ =>
-        let some (_, u, w) := g.frame? | throw "an edge all round an axis that is no circle or ellipse is not measured"
-        return if decide ((a.dot (u.cross w)).sign > 0) == e.fwd then 2 * Val.pi else -(2 * Val.pi))
-
-/-- `goesRound c a l` holds when the loop `l` winds around the axis through `c` along `a`. -/
-def goesRound (c a : P3) (l : List Coedge) : Res Bool := do return !(← turnsAbout c a l).enclose.hasZero
-
 /-- The integral along the coedge `c` of the height above `o` along `a`, with respect to the turn angle about that
 axis. -/
 def heightTurn (o a : P3) (len : Surd) (c : Coedge) : Val :=
@@ -876,8 +814,9 @@ def measure (f : Face) : Res Part := do
   | .cone c a k2 =>
     -- Its normal is tilted back by the same angle everywhere, so the vector area gives the area.
     let sin ← rootOf "a cone's angle" (k2 / (1 + k2) * a.dot a)
-    let area := signed f.out (-(vector.dot (V3.of (a.smul sin.inv))))
-    return ⟨vector, area, 0, c, bands (← f.loops.mapM (goesRound c a)) true⟩
+    let area := fun (v : V3 Val) => signed f.out (-(v.dot (V3.of (a.smul sin.inv))))
+    -- Seen along the axis it lies flat, so as on a plane each part has one loop around it, and its other loops are holes.
+    return ⟨vector, area vector, 0, c, (vs.filter fun v => (area v).enclose.lo > 0).length⟩
   | .quad c a p q s =>
     -- Per radian around, `(x - c) · n dA = (ρ² - h ρρ') dh`, with `ρ²` a quadratic in `h`.
     let a2 := a.dot a

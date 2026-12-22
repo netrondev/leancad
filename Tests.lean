@@ -463,8 +463,23 @@ def sizeChecks : List (String × Bool) :=
     [-9, -4, -1, 1, 2, 5, 9].map fun (e : Int) =>
       (s!"{name}, 10^{e} times as large", same.isSome && ((followed ((10 : Rat) ^ e))[i]?.bind fun (_, s) => (counts s).toOption) == same)
 
-/-- Balls in a bore and in a cone, centred on the wall and beside it. No sum of other measures would catch a part that
-is half a ball too large, so we check each between two bounds that do not use the boundary. -/
+/-- Solids with the number of separate parts that their faces on cones have. -/
+def coneChecks : List (String × Bool) :=
+  let half := halfSpace (vec (-1) 0 0) 0
+  let cone := Solid.frustum (vec 0 0 0) (vec 0 0 10) 0 10
+  let stump := Solid.frustum (vec 0 0 3) (vec 0 0 10) 3 10
+  let notch := b 4 (-1) 5 9 1 6
+  let slot := b (-1) (-20) (-1) 1 20 20
+  [("half a cone", cone ∩ half, 1), ("half a cone with a notch in its side", (cone ∩ half) \ notch, 1),
+   ("half a cone's stump with a notch in its side", (stump ∩ half) \ notch, 1), ("a cone with a notch in its side", cone \ notch, 1),
+   ("a cone in two by a slot", cone \ slot, 2), ("a cone in two by a slot, with a notch in one side", cuts cone [slot, notch], 2),
+   -- The bore cuts the cone's wall from above and below, and leaves it a piece on either side.
+   ("what a cone and a bore across it share", Solid.frustum (vec 2 2 2) (vec 6 2 2) 2 0 ∩ Solid.cylinder (vec 1 0 2) (vec 1 5 2) 2, 2)].map
+    fun (name, s, n) => (name, (s.report.toOption.bind (·.faces.lookup "cone")) == some n)
+
+/-- Balls in a bore and in a cone, centred on the wall and beside it, and a cone with its apex on a bore's wall. No sum
+of other measures would catch a part that is half a ball too large, so we check each between two bounds that do not use
+the boundary. -/
 def borne : List (String × Solid) :=
   let bore := Solid.cylinder (vec 0 0 (-9)) (vec 0 0 9) 2
   let cone := fun (top wide : Surd) => Solid.frustum (vec 0 0 0) (vec 0 0 top) 0 wide
@@ -472,7 +487,8 @@ def borne : List (String × Solid) :=
    ("a large ball on a bore's wall", bore ∩ ball (vec 2 0 0) 5), ("a small ball on a cone's wall", cone 10 5 ∩ ball (vec 3 0 6) 1),
    ("a ball on a wide cone's wall", cone 30 60 ∩ ball (vec 10 0 5) 2), ("a ball on a narrow cone's wall", cone 30 3 ∩ ball (vec 1 0 10) 5),
    ("a ball in a cone", cone 10 5 ∩ ball (vec 1 0 6) 2), ("a ball about a cone's apex", cone 10 5 ∩ ball (vec (ratio 1 2) 0 1) 3),
-   ("a ball through a cone and its base", cone 10 5 ∩ ball (vec 3 0 9) 2)]
+   ("a ball through a cone and its base", cone 10 5 ∩ ball (vec 3 0 9) 2),
+   ("a cone with its apex on a bore's wall", Solid.frustum (vec (-1) (-1) 0) (vec 0 (-1) 0) 1 0 ∩ Solid.cylinder (vec 0 2 0) (vec 0 2 1) 3)]
 
 /-- Prints a line immediately, even when output is not a terminal and would otherwise be buffered until the end. -/
 def say (line : String) : IO Unit := do
@@ -505,11 +521,11 @@ def main (args : List String) : IO UInt32 := do
       failed := failed + 1
       say s!"FAILED: {name}"
   say s!"{rootChecks.length} checks of roots told exactly, {ivChecks.length} of enclosures{← took}"
-  for (name, ok) in zeroChecks ++ surdChecks ++ sizeChecks do
+  for (name, ok) in zeroChecks ++ surdChecks ++ sizeChecks ++ coneChecks do
     if !ok then
       failed := failed + 1
       say s!"FAILED {name}"
-  say s!"{zeroChecks.length} checks of what is nothing, {surdChecks.length} of exact numbers, {sizeChecks.length} of sizes{← took}"
+  say s!"{zeroChecks.length} checks of what is nothing, {surdChecks.length} of exact numbers, {sizeChecks.length} of sizes, {coneChecks.length} of parts of a cone{← took}"
   for (name, s, want) in handChecks do
     let wrong := match s.bind report with
       | .ok r => if (r.volume - want).isZero then none else some s!"{r.volume}, not {want}"
